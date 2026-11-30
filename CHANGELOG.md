@@ -2,6 +2,11 @@
 
 Version 1.0.0 was developed in numbered builds on game version 2.5. "Flown" means the build was flown in game; "not flown" means compile-checked only.
 
+## build 25 BETA - 2026-11-30
+### Changed
+- Released as a beta (pre-release).
+- Setting defaults set to the values the mod is flown with: Excalibur livery Saburo Arasaka, Atlus Trauma Team, Manticore NCPD, Surveyor MaxTac, Valgus MaxTac; seat back left; getting out in the air allowed; control hints always; vertical speed 300; autopilot speed 130; engine volume 40; debug log on. Settings you already changed in Mod Settings keep your value.
+
 ## build 25 - 2026-11-29
 ### Changed
 - Double tap `K` (fetch): up to 150 m away, when rays along the way hit nothing, the aircraft flies straight to the spot at the height it is at (at least 6 m over the spot and its own ground; if that line is blocked, the lowest clear one of nine heights 5 m apart), moving sideways or backwards at up to 12 m/s and turning to the landing heading on the way. Before, the cruise phase climbed 20 m for every radar contact within 300 m, so a 7 m fetch next to buildings went up to 181 m. Further away or without a clear line: the old route.

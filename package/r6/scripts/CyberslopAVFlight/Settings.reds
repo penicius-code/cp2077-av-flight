@@ -1,6 +1,6 @@
 // Cyberslop AV Flight 1.0.0 - settings (Mod Settings > Cyberslop AV Flight) and shared types.
 // Build 21 (2026-11-28): Flight > "Followers come along" (default on).
-// Build 18 (2026-11-26): Flight > "Your seat" (default back right).
+// Build 18 (2026-11-26): Flight > "Your seat" (default back left since the beta release).
 module CyberslopAVFlight
 
 public class AVFModel {
@@ -157,7 +157,7 @@ public class AVFSettings extends ScriptableSystem {
   @runtimeProperty("ModSettings.displayValues.Arasaka", "Arasaka")
   @runtimeProperty("ModSettings.displayValues.SaburoArasaka", "Saburo Arasaka")
   @runtimeProperty("ModSettings.displayValues.NusaMyers", "NUSA (President Myers)")
-  public let skinExcalibur: AVFSkinExcalibur = AVFSkinExcalibur.Premium;
+  public let skinExcalibur: AVFSkinExcalibur = AVFSkinExcalibur.SaburoArasaka;
 
   @runtimeProperty("ModSettings.mod", "Cyberslop AV Flight")
   @runtimeProperty("ModSettings.category", "Charter")
@@ -170,7 +170,7 @@ public class AVFSettings extends ScriptableSystem {
   @runtimeProperty("ModSettings.displayValues.Stealth", "Stealth")
   @runtimeProperty("ModSettings.displayValues.StealthCloaked", "Stealth, cloaked")
   @runtimeProperty("ModSettings.displayValues.FIA", "FIA")
-  public let skinAtlus: AVFSkinAtlus = AVFSkinAtlus.N54News;
+  public let skinAtlus: AVFSkinAtlus = AVFSkinAtlus.TraumaTeam;
 
   @runtimeProperty("ModSettings.mod", "Cyberslop AV Flight")
   @runtimeProperty("ModSettings.category", "Charter")
@@ -182,7 +182,7 @@ public class AVFSettings extends ScriptableSystem {
   @runtimeProperty("ModSettings.displayValues.TraumaTeamNusa", "Trauma Team (NUSA)")
   @runtimeProperty("ModSettings.displayValues.Barghest", "Barghest")
   @runtimeProperty("ModSettings.displayValues.DumDum", "Maelstrom (Dum Dum)")
-  public let skinManticore: AVFSkinManticore = AVFSkinManticore.Militech;
+  public let skinManticore: AVFSkinManticore = AVFSkinManticore.NCPD;
 
   @runtimeProperty("ModSettings.mod", "Cyberslop AV Flight")
   @runtimeProperty("ModSettings.category", "Charter")
@@ -191,7 +191,7 @@ public class AVFSettings extends ScriptableSystem {
   @runtimeProperty("ModSettings.displayValues.KangTao", "Kang Tao")
   @runtimeProperty("ModSettings.displayValues.MaxTac", "MaxTac")
   @runtimeProperty("ModSettings.displayValues.Arasaka", "Arasaka")
-  public let skinSurveyor: AVFSkinSurveyor = AVFSkinSurveyor.KangTao;
+  public let skinSurveyor: AVFSkinSurveyor = AVFSkinSurveyor.MaxTac;
 
   @runtimeProperty("ModSettings.mod", "Cyberslop AV Flight")
   @runtimeProperty("ModSettings.category", "Charter")
@@ -202,7 +202,7 @@ public class AVFSettings extends ScriptableSystem {
   @runtimeProperty("ModSettings.displayValues.Arasaka", "Arasaka")
   @runtimeProperty("ModSettings.displayValues.Nusa", "NUSA")
   @runtimeProperty("ModSettings.displayValues.MaxTac", "MaxTac")
-  public let skinValgus: AVFSkinValgus = AVFSkinValgus.Valgus;
+  public let skinValgus: AVFSkinValgus = AVFSkinValgus.MaxTac;
 
   @runtimeProperty("ModSettings.mod", "Cyberslop AV Flight")
   @runtimeProperty("ModSettings.category", "Charter")
@@ -240,7 +240,7 @@ public class AVFSettings extends ScriptableSystem {
   @runtimeProperty("ModSettings.category", "Flight")
   @runtimeProperty("ModSettings.displayName", "Allow getting out in the air")
   @runtimeProperty("ModSettings.description", "Off: the exit is blocked until the aircraft has landed. On: after you get out in the air the aircraft stops and holds its position.")
-  public let exitInAir: Bool = false;
+  public let exitInAir: Bool = true;
 
   @runtimeProperty("ModSettings.mod", "Cyberslop AV Flight")
   @runtimeProperty("ModSettings.category", "Flight")
@@ -250,7 +250,7 @@ public class AVFSettings extends ScriptableSystem {
   @runtimeProperty("ModSettings.displayValues.FrontRight", "Front right")
   @runtimeProperty("ModSettings.displayValues.BackLeft", "Back left")
   @runtimeProperty("ModSettings.displayValues.BackRight", "Back right")
-  public let seat: AVFSeat = AVFSeat.BackRight;
+  public let seat: AVFSeat = AVFSeat.BackLeft;
 
   // build 21
   @runtimeProperty("ModSettings.mod", "Cyberslop AV Flight")
@@ -272,7 +272,7 @@ public class AVFSettings extends ScriptableSystem {
   @runtimeProperty("ModSettings.step", "25")
   @runtimeProperty("ModSettings.min", "50")
   @runtimeProperty("ModSettings.max", "300")
-  public let verticalSpeed: Int32 = 200;
+  public let verticalSpeed: Int32 = 300;
 
   @runtimeProperty("ModSettings.mod", "Cyberslop AV Flight")
   @runtimeProperty("ModSettings.category", "Flight")
@@ -281,7 +281,7 @@ public class AVFSettings extends ScriptableSystem {
   @runtimeProperty("ModSettings.step", "10")
   @runtimeProperty("ModSettings.min", "60")
   @runtimeProperty("ModSettings.max", "300")
-  public let autopilotSpeed: Int32 = 160;
+  public let autopilotSpeed: Int32 = 130;
 
   @runtimeProperty("ModSettings.mod", "Cyberslop AV Flight")
   @runtimeProperty("ModSettings.category", "Flight")
@@ -297,7 +297,7 @@ public class AVFSettings extends ScriptableSystem {
   @runtimeProperty("ModSettings.step", "5")
   @runtimeProperty("ModSettings.min", "10")
   @runtimeProperty("ModSettings.max", "100")
-  public let engineVolume: Int32 = 85;
+  public let engineVolume: Int32 = 40;
 
   @runtimeProperty("ModSettings.mod", "Cyberslop AV Flight")
   @runtimeProperty("ModSettings.category", "Sound")
@@ -313,7 +313,7 @@ public class AVFSettings extends ScriptableSystem {
   @runtimeProperty("ModSettings.displayValues.Auto", "Auto")
   @runtimeProperty("ModSettings.displayValues.Always", "Always")
   @runtimeProperty("ModSettings.displayValues.Off", "Off")
-  public let hints: AVFHints = AVFHints.Auto;
+  public let hints: AVFHints = AVFHints.Always;
 
   @runtimeProperty("ModSettings.mod", "Cyberslop AV Flight")
   @runtimeProperty("ModSettings.category", "HUD")
@@ -378,7 +378,7 @@ public class AVFSettings extends ScriptableSystem {
   @runtimeProperty("ModSettings.category.order", "6")
   @runtimeProperty("ModSettings.displayName", "Log to CET gamelog.log")
   @runtimeProperty("ModSettings.description", "[AVFlight] lines for calls, bills, take-offs, landings and the physics binding. Events only, nothing per frame.")
-  public let debugLog: Bool = false;
+  public let debugLog: Bool = true;
 
   private func OnAttach() -> Void {
     ModSettings.RegisterListenerToClass(this);

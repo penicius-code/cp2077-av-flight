@@ -1,9 +1,9 @@
-# Cyberslop AV Flight
+# Cyberslop AV Flight (BETA)
 
 Charter and fly aircraft in Cyberpunk 2077: a fly-by-wire flight controller, paid charter and an autopilot to the tracked map pin. Single-player only.
-Version 1.0.0 build 25 | For game version 2.5 | Status: builds 7 to 24 flown in game; build 25 compiles and is not flown yet; installing from this repository has not been tested on a clean setup
+Version 1.0.0 build 25 (BETA) | For game version 2.5 | Status: beta, expect rough landings (see Known issues); builds 7 to 24 flown in game; build 25 compiles and is not flown yet; installing from this repository has not been tested on a clean setup
 
-**Download:** [latest release](https://github.com/penicius-code/cp2077-av-flight/releases/latest) (zip; install steps below)
+**Download:** [1.0.0 build 25 beta](https://github.com/penicius-code/cp2077-av-flight/releases/tag/v1.0.0-build25-beta) (pre-release zip; install steps below)
 
 > This is an unofficial fan work and is not approved/endorsed by CD PROJEKT RED. No game files are included.
 
@@ -41,9 +41,9 @@ A flight mod in redscript, about 6,200 lines in ten files (not counting the gene
 
 **Autopilot.** Hold the autopilot key with a map pin tracked. It reads a building height map, climbs above the highest thing on the line, cruises and lands on a flat spot at the pin.
 
-**Hover hold.** If the setting allows getting out in the air, the aircraft brakes, holds its altitude and keeps its engines running; tap the call key and it lands near you.
+**Hover hold.** When you get out in the air (allowed by default; a setting blocks it), the aircraft brakes, holds its altitude and keeps its engines running; tap the call key and it lands near you.
 
-**Safety.** Getting out is blocked in the air by default. Saving is locked in the air the way the game's own autodrive does it, so a save cannot load you in mid-air without the aircraft.
+**Safety.** With "allow getting out in the air" off, getting out is blocked until the aircraft has landed. Saving is locked in the air the way the game's own autodrive does it, so a save cannot load you in mid-air without the aircraft.
 
 **Simulated before flown.** Four Python simulators check the control laws offline: the speed loop, the attitude controller against a rigid body, the mission logic, and the autopilot route over the real height map.
 
@@ -84,7 +84,7 @@ Not tested on a clean setup; these steps describe the layout the mod was develop
 
 1. Install the frameworks above.
 2. From your download of Drive an Aerial Vehicle 3.5.0, copy only two files into the game folder: `red4ext\plugins\DriveAerialVehicle\DriveAerialVehicle.dll` and its `.archive` file into `archive\pc\mod\`. Do not install the rest of that mod: its own Lua part controls the same DLL, and the two would fight over it.
-3. Download the zip from the [latest release](https://github.com/penicius-code/cp2077-av-flight/releases/latest) (the same files as `package/` in this repository) and extract it into the game folder.
+3. Download the zip from the [beta release](https://github.com/penicius-code/cp2077-av-flight/releases/tag/v1.0.0-build25-beta) (the same files as `package/` in this repository) and extract it into the game folder.
 4. Generate the height map from that mod's obstacle map (the `Data\map_bin` folder in its download):
    ```text
    set DAV_MAP_DIR=<path to>\DriveAerialVehicle\Data\map_bin
@@ -103,7 +103,7 @@ Compiler note: `HeightMap.reds` is one large file (485 KB). The redscript compil
 
 ## Controls
 
-Active in the seat you board (Mod Settings, "Your seat"; default back right); the Night Hunter only from its driver seat. All keys can be changed on the settings page.
+Active in the seat you board (Mod Settings, "Your seat"; default back left); the Night Hunter only from its driver seat. All keys can be changed on the settings page.
 
 | Action | Keyboard | Gamepad |
 |---|---|---|
@@ -118,7 +118,9 @@ Active in the seat you board (Mod Settings, "Your seat"; default back right); th
 
 ## Configuration
 
-Mod Settings page "Cyberslop AV Flight": aircraft to call, your seat, followers come along (on by default), fly the NCPD Night Hunter (off by default), price scale, fuel price, damage liability, livery; speed limit, gamepad throttle mode, invert climb stick, allow getting out in the air, vertical speed, autopilot speed; engine volume; control hints and units; keys; a debug log switch (off).
+Mod Settings page "Cyberslop AV Flight": aircraft to call, your seat, followers come along (on by default), fly the NCPD Night Hunter (off by default), price scale, fuel price, damage liability, livery; speed limit, gamepad throttle mode, invert climb stick, allow getting out in the air, vertical speed, autopilot speed; engine volume; control hints and units; keys; a debug log switch (on during the beta).
+
+Defaults since the beta: Excalibur in the Saburo Arasaka livery (Atlus Trauma Team, Manticore NCPD, Surveyor and Valgus MaxTac, Mayhem Militech), seat back left, getting out in the air allowed, control hints always shown, vertical speed 300, autopilot speed 130, engine volume 40, debug log on. These are the values the mod is flown with.
 
 ## Status
 
@@ -142,7 +144,7 @@ Mod Settings page "Cyberslop AV Flight": aircraft to call, your seat, followers 
 Checked for this repository on 2026-11-24:
 - `tools/dav_heightmap.py` and `tools/gen.py`, run on the original inputs, reproduce the installed `HeightMap.reds`, `Data.reds` and `avflight.yaml` byte for byte.
 - All four simulators run. The three with pass/fail checks report "ALL OK" (the mission simulator: 24 autopilot cases, 0 failed); the fourth prints the speed and turn tables.
-- Two lines differ from the copy that was flown: the charter arrival time uses its formula again (a fixed 10 seconds had been left in for testing), and the debug log is off by default. Both are kept in build 25 (merged 2026-11-30).
+- One line differs from the copy that was flown: the charter arrival time uses its formula (a fixed 10 seconds had been left in for testing). The setting defaults are the values the mod is flown with.
 
 ## Compatibility
 
@@ -159,7 +161,7 @@ Checked for this repository on 2026-11-24:
 - The radio fix also gives two vanilla vehicles that share the same audio entry a car radio.
 - There is one flight controller: a hovering quest helicopter comes down when a charter arrives.
 - "Departure aborted (flight control fault)" was seen once in build 11. Build 15 changes the departure climb; whether that fixes it is not confirmed.
-- Your own landings and the fetch are sometimes handed back to the game's physics too early, up to about 2 m above the ground, and the aircraft drops the rest. The cause is open. Build 25 writes a landing trace to the game log (about ten lines a second on the last 4 m of each landing) to find it, together with a few lines per landing from build 23, even with the debug log off. Both are temporary.
+- Your own landings and the fetch are sometimes handed back to the game's physics too early, up to about 2 m above the ground, and the aircraft drops the rest. The cause is open. Build 25 writes a landing trace to the game log (about ten lines a second on the last 4 m of each landing) to find it, together with a few lines per landing from build 23, even with the debug log off. Both are temporary. The debug log itself is on by default during the beta, so a bug report can include it.
 - Whether the game's AI seats followers in an aircraft at all is not proven; anyone not seated after 1.5 seconds is mounted directly. With three AMM companions, AMM may still try to send one to your seat.
 
 ## Engineering notes
