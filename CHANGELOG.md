@@ -13,7 +13,7 @@ Version 1.0.0 was developed in numbered builds on game version 2.5. "Flown" mean
 ### Added
 - Temporary landing trace in the game log: on the last 4 m of a landing ten lines a second (height, position, reported and asked sink rate), and for 3 seconds after the hand-back. It is there to find why some landings are handed back in the air.
 
-Compiles on 2.5 (0 errors; the 7 warnings come from other mods). Not flown yet.
+Compiles on 2.5 (0 errors; the 7 warnings come from other mods). Flown on 2026-11-30: charter, flight, autopilot landing in a street, getting out with the aircraft holding its position, send-away (demo recording).
 
 ## build 24 - 2026-11-29
 ### Fixed
