@@ -1,4 +1,5 @@
 // Cyberslop AV Flight 1.0.0 - settings (Mod Settings > Cyberslop AV Flight) and shared types.
+// Build 21 (2026-11-28): Flight > "Followers come along" (default on).
 // Build 18 (2026-11-26): Flight > "Your seat" (default back right).
 module CyberslopAVFlight
 
@@ -250,6 +251,13 @@ public class AVFSettings extends ScriptableSystem {
   @runtimeProperty("ModSettings.displayValues.BackLeft", "Back left")
   @runtimeProperty("ModSettings.displayValues.BackRight", "Back right")
   public let seat: AVFSeat = AVFSeat.BackRight;
+
+  // build 21
+  @runtimeProperty("ModSettings.mod", "Cyberslop AV Flight")
+  @runtimeProperty("ModSettings.category", "Flight")
+  @runtimeProperty("ModSettings.displayName", "Followers come along")
+  @runtimeProperty("ModSettings.description", "On: when you board a charter, your followers within 20 m (AMM companions, Salvage androids, quest followers) take the free passenger seats, never the pilot seat or yours. When you get out they stand behind you; after an exit in the air they get out once you are on the ground.")
+  public let bringFollowers: Bool = true;
 
   @runtimeProperty("ModSettings.mod", "Cyberslop AV Flight")
   @runtimeProperty("ModSettings.category", "Flight")

@@ -14,6 +14,12 @@
 //            towards V). Cruise = known buildings on the way + 15 m and at least 25 m over the spot (no 60 m rule),
 //            no let-down search: straight down over the spot, turning to the heading, not under 8 m before it is
 //            turned (the hull must not sweep over V).
+//            Build 25 (2026-11-29, design goal: "double tapping K makes the AV go all the way up before it goes back to V. it
+//            should be smarter and just go back to V from where it stands"): a direct hop. Up to 150 m away, when
+//            rays along the way hit nothing, it flies straight to the spot at the height it is at (at least 6 m
+//            over the spot and over its own ground), turning to the landing heading on the way, and comes down.
+//            The old route (map cruise altitude + radar) stays as the fallback: its radar saw the buildings around
+//            and kept raising the altitude (181 m and 190 m for hops of 7 m and 3 m on 11-29).
 // Same logic as tools\sim_route.py, which flies it over the real height map with the radar at 300 m, 60 m and off.
 // Version 1 (build 8) had only the radar and flew into buildings in game: the rays did not report them in time.
 module CyberslopAVFlight
@@ -95,10 +101,21 @@ public class AVFAutopilot extends IScriptable {
   private let m_fetch: Bool;
   private let m_hx: Float;
   private let m_hy: Float;
+  private let m_direct: Bool;      // build 25: fetch flown as a direct hop at cruiseZ (no map plan, no radar)
+  private let m_anyFilter: QueryFilter;   // build 20: RayAny's collision groups
 
   public func Init(gi: GameInstance) -> Void {
     this.m_gi = gi;
     this.m_map = new AVFHeights();
+    QueryFilter.AddGroup(this.m_anyFilter, n"Static");
+    QueryFilter.AddGroup(this.m_anyFilter, n"Terrain");
+    QueryFilter.AddGroup(this.m_anyFilter, n"Dynamic");
+    QueryFilter.AddGroup(this.m_anyFilter, n"Vehicle");
+    QueryFilter.AddGroup(this.m_anyFilter, n"Tank");
+    QueryFilter.AddGroup(this.m_anyFilter, n"AI");
+    QueryFilter.AddGroup(this.m_anyFilter, n"Destructible");
+    QueryFilter.AddGroup(this.m_anyFilter, n"Collider");
+    QueryFilter.AddGroup(this.m_anyFilter, n"Ragdoll");
   }
 
   public func Start(dest: Vector4, pos: Vector4, fl: ref<AVFFlight>) -> Void {
@@ -142,20 +159,100 @@ public class AVFAutopilot extends IScriptable {
     this.m_phaseT = 0.0;
     this.cruiseZ = pos.Z;
     this.m_fetch = false;
+    this.m_direct = false;
   }
 
   // Build 19: fly to the spot the system found at V's feet and land there with heading fwd.
-  public func StartFetch(spot: Vector4, fwd: Vector4, pos: Vector4, fl: ref<AVFFlight>) -> Void {
+  public func StartFetch(spot: Vector4, fwd: Vector4, pos: Vector4, fl: ref<AVFFlight>, m: ref<AVFModel>) -> Void {
     this.Start(spot, pos, fl);
     this.spot = spot;
     this.hasSpot = true;
     this.m_fetch = true;
     this.m_hx = fwd.X;
     this.m_hy = fwd.Y;
+    // build 25: a direct hop when the way is free, at the lowest of nine heights (5 m apart) that is
+    if IsDefined(m) && this.distLeft <= 150.0 {
+      let rad: Float = MaxF(m.length, m.width) * 0.5 + 1.0;   // it turns on the way: the hull's circle
+      let z0: Float = MaxF(pos.Z, spot.Z + 6.0);
+      if fl.aglValid {
+        z0 = MaxF(z0, fl.groundZ + 6.7);
+      };
+      let k: Int32 = 0;
+      while k < 9 && !this.m_direct {
+        let z: Float = z0 + Cast<Float>(k) * 5.0;
+        if this.HopClear(pos, spot, z, rad) {
+          this.m_direct = true;
+          this.cruiseZ = z;
+        };
+        k += 1;
+      };
+    };
+  }
+
+  // Build 25: nothing static between the hull and the spot at height z: straight up from where it is (centre and four
+  // points of its circle), then along the way on three lines (centre and both sides of the circle), each 1 m under
+  // and 2.5 m over z, from one radius behind it to one radius past the spot.
+  private func HopClear(pos: Vector4, spot: Vector4, z: Float, rad: Float) -> Bool {
+    let hit: TraceResult;
+    if z > pos.Z + 0.5 {
+      if this.Ray(new Vector4(pos.X, pos.Y, pos.Z + 1.0, 1.0), new Vector4(pos.X, pos.Y, z + 2.5, 1.0), hit) {
+        return false;
+      };
+      let c: Int32 = 0;
+      while c < 4 {
+        let ca: Float = Cast<Float>(c) * 1.5708 + 0.7854;
+        let cx: Float = pos.X + rad * 0.8 * CosF(ca);
+        let cy: Float = pos.Y + rad * 0.8 * SinF(ca);
+        if this.Ray(new Vector4(cx, cy, pos.Z + 1.0, 1.0), new Vector4(cx, cy, z + 2.5, 1.0), hit) {
+          return false;
+        };
+        c += 1;
+      };
+    };
+    let dx: Float = spot.X - pos.X;
+    let dy: Float = spot.Y - pos.Y;
+    let d: Float = SqrtF(dx * dx + dy * dy);
+    if d < 0.5 {
+      return true;
+    };
+    let ux: Float = dx / d;
+    let uy: Float = dy / d;
+    let i: Int32 = -1;
+    while i <= 1 {
+      let off: Float = Cast<Float>(i) * rad;
+      let sx: Float = pos.X - uy * off - ux * rad;
+      let sy: Float = pos.Y + ux * off - uy * rad;
+      let ex: Float = spot.X - uy * off + ux * rad;
+      let ey: Float = spot.Y + ux * off + uy * rad;
+      if this.Ray(new Vector4(sx, sy, z - 1.0, 1.0), new Vector4(ex, ey, z - 1.0, 1.0), hit) {
+        return false;
+      };
+      if this.Ray(new Vector4(sx, sy, z + 2.5, 1.0), new Vector4(ex, ey, z + 2.5, 1.0), hit) {
+        return false;
+      };
+      i += 1;
+    };
+    return true;
   }
 
   public func Stop() -> Void {
     this.on = false;
+  }
+
+  // Build 20: the pin's landing spot is blocked (something under the hull for 6 s, AVFSystem.ObstacleGuard): back up
+  // to the let-down altitude and search again (CheckSpot now sees cars, NPCs and props, so not the same spot).
+  public func Respot() -> Void {
+    if !this.on || this.m_fetch {
+      return;
+    };
+    this.hasSpot = false;
+    this.phase = 4;
+    this.m_phaseT = 0.0;
+    this.m_spotIdx = 0;
+    this.m_spotRounds = 1;   // any flat, open surface now, not only the pin's level
+    this.m_spotT = 0.0;
+    this.m_overT = 0.0;
+    this.note = "autopilot: landing spot blocked, searching again";
   }
 
   public func Descending() -> Bool {
@@ -187,6 +284,11 @@ public class AVFAutopilot extends IScriptable {
 
   private func Ray(from: Vector4, to: Vector4, out hit: TraceResult) -> Bool {
     return GameInstance.GetSpatialQueriesSystem(this.m_gi).SyncRaycastByCollisionPreset(from, to, n"World Static", hit, true, false) && TraceResult.IsValid(hit);
+  }
+
+  // Build 20: also sees vehicles, NPCs, dynamic and destructible props (as AVFSystem.RayAny).
+  private func RayAny(from: Vector4, to: Vector4, out hit: TraceResult) -> Bool {
+    return GameInstance.GetSpatialQueriesSystem(this.m_gi).SyncRaycastByQueryFilter(from, to, this.m_anyFilter, hit, false, false) && TraceResult.IsValid(hit);
   }
 
   private func HitDist(from: Vector4, to: Vector4, max: Float) -> Float {
@@ -293,13 +395,20 @@ public class AVFAutopilot extends IScriptable {
     if this.Ray(new Vector4(cx, cy, gz + 1.0, 1.0), new Vector4(cx, cy, gz + 120.0, 1.0), sky) {
       return false;
     };
+    // build 20: nothing standing on it (cars, NPCs, props): the centre, 4 points on the circle and 4 halfway out,
+    // with the ray that sees them; nothing more than 0.35 m over the ground, no drop of more than 1 m
+    let mid: TraceResult;
+    if this.RayAny(new Vector4(cx, cy, gz + 8.0, 1.0), new Vector4(cx, cy, gz - 1.0, 1.0), mid) && mid.position.Z - gz > 0.1 {
+      return false;
+    };
     let k: Int32 = 0;
-    while k < 4 {
-      let ka: Float = Cast<Float>(k) * 1.5708;
-      let x: Float = cx + rr * CosF(ka);
-      let y: Float = cy + rr * SinF(ka);
+    while k < 8 {
+      let ka: Float = Cast<Float>(k) * 0.7854;
+      let rk: Float = k % 2 == 0 ? rr : rr * 0.5;
+      let x: Float = cx + rk * CosF(ka);
+      let y: Float = cy + rk * SinF(ka);
       let h2: TraceResult;
-      if !this.Ray(new Vector4(x, y, gz + 8.0, 1.0), new Vector4(x, y, gz - 4.0, 1.0), h2) || AbsF(h2.position.Z - gz) > 1.0 {
+      if !this.RayAny(new Vector4(x, y, gz + 8.0, 1.0), new Vector4(x, y, gz - 4.0, 1.0), h2) || h2.position.Z - gz > 0.35 || gz - h2.position.Z > 1.0 {
         return false;
       };
       k += 1;
@@ -371,6 +480,40 @@ public class AVFAutopilot extends IScriptable {
     cmd.vl = 0.0;
     cmd.yaw = 0.0;
     cmd.vz = 0.0;
+    if this.m_direct && this.phase < 3 {
+      // build 25: the direct hop. Up to its height first (if it is lower), then straight to the spot, sideways or
+      // backwards as it stands, turning to the landing heading on the way; then down (phase 3)
+      let herrD: Float = AtanF(this.m_hx * fy - this.m_hy * fx, this.m_hx * fx + this.m_hy * fy);
+      cmd.yaw = ClampF(1.5 * herrD, -m.yawRate, m.yawRate);
+      cmd.vz = ClampF(0.8 * (this.cruiseZ - pos.Z), -descent, climb);
+      if this.phase == 0 {
+        this.phase = 1;
+        this.m_phaseT = 0.0;
+        this.note = "fetch: direct hop, " + FloatToStringPrec(dh, 0) + " m at " + FloatToStringPrec(this.cruiseZ, 0) + " m, now at " + FloatToStringPrec(pos.Z, 0) + " m, spot at " + FloatToStringPrec(this.spot.Z, 0) + " m";
+      };
+      if this.phase == 1 {
+        if pos.Z >= this.cruiseZ - 1.0 {
+          this.phase = 2;
+          this.m_phaseT = 0.0;
+        };
+      } else {
+        let sD: Float = MinF(MinF(vCruise, 12.0), SqrtF(2.0 * 0.6 * m.brake * MaxF(dh - 1.0, 0.0)));
+        if dh > 0.05 {
+          cmd.vf = sD * (dx * fx + dy * fy) / dh;
+          cmd.vl = sD * (dx * fy - dy * fx) / dh;
+        };
+        if dh < 4.0 && fl.speed < 2.5 {
+          this.phase = 3;
+          this.m_phaseT = 0.0;
+          this.note = "fetch: over the spot at " + FloatToStringPrec(pos.Z, 0) + " m, coming down to " + FloatToStringPrec(this.spot.Z, 0) + " m";
+        };
+      };
+      if this.m_phaseT > 90.0 {
+        this.reason = "The way to you is blocked. Holding here.";
+        return 2;
+      };
+      return 0;
+    };
     if this.phase == 0 {
       // a few ticks: read the route off the map, hold still meanwhile
       cmd.holdAlt = true;

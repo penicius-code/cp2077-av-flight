@@ -1,7 +1,7 @@
 # Cyberslop AV Flight
 
 Charter and fly aircraft in Cyberpunk 2077: a fly-by-wire flight controller, paid charter and an autopilot to the tracked map pin. Single-player only.
-Version 1.0.0 build 19 | For game version 2.5 | Status: builds 7, 8, 9, 11 and 13 flown in game; builds 12 and 14 to 19 compile and are flown in game; installing from this repository has not been tested on a clean setup
+Version 1.0.0 build 25 | For game version 2.5 | Status: builds 7 to 24 flown in game; build 25 compiles and is not flown yet; installing from this repository has not been tested on a clean setup
 
 **Download:** [latest release](https://github.com/penicius-code/cp2077-av-flight/releases/latest) (zip; install steps below)
 
@@ -27,11 +27,15 @@ Two existing flight mods were installed, 17 MB and 77 MB. One brought 600 KB of 
 
 ## What I built
 
-A flight mod in redscript, about 4,500 lines in nine files (not counting the generated data files), that runs only while an aircraft exists or you pilot one. It wraps four game functions: the player's mount and unmount events and two exit-direction checks. It reuses the native physics DLL and the aircraft models of one of those mods and replaces everything else. It changes: how six aircraft (four AVs, two helicopters) and one quest helicopter are controlled while you sit in the pilot seat, and it adds a charter service with a bill.
+A flight mod in redscript, about 6,200 lines in ten files (not counting the generated data files), that runs only while an aircraft exists or you pilot one. It wraps five game functions: the player's mount and unmount events, two exit-direction checks and the start of getting out. It reuses the native physics DLL and the aircraft models of one of those mods and replaces everything else. It changes: how six aircraft (four AVs, two helicopters) and one quest helicopter are controlled while you sit in the pilot seat, and it adds a charter service with a bill.
 
 ## How it works
 
-**Flight control.** Every control commands a speed, never a raw push. The throttle sets a target speed and the controller accelerates toward it within the aircraft's limits, with jerk limited to 4 m/s3. Sideways slip is removed. Climb and descent command a vertical speed; let go and it holds altitude. Turn rate at speed is limited to a coordinated turn of about 30 degrees of bank. Below 10 m the descent slows by itself, and on touchdown the aircraft goes back to the game's own physics.
+**Flight control.** Every control commands a speed, never a raw push. The throttle sets a target speed and the controller accelerates toward it within the aircraft's limits, with jerk limited to 4 m/s3. Sideways slip is removed. Climb and descent command a vertical speed; let go and it holds altitude. Turn rate at speed is limited to a coordinated turn of about 30 degrees of bank. Below 10 m the descent slows by itself. The aircraft is handed back to the game's own physics a few centimetres above the height its landing gear rests at, learned per model, so the springs take it from there.
+
+**Obstacle stop.** On every descent below 12 m, nine rays under the hull look for cars, NPCs and props. The aircraft stops 1 m above anything in the way and waits; if it is still there after 6 seconds, the charter and the fetch pick another spot. Landing-spot searches skip spots with something standing on them.
+
+**Followers.** Followers within 20 m (companions, quest followers) take the free passenger seats when you board, ride along and stand near you when you get out. A setting turns this off.
 
 **Charter.** On foot, hold the call key: a quote appears (dispatch fee plus ferry fuel, with an arrival time). Hold again to pay. The aircraft flies in from the nearest of 111 depots and lands near you. The bill covers rental time and fuel burned.
 
@@ -110,11 +114,11 @@ Active in the seat you board (Mod Settings, "Your seat"; default back right); th
 | Get out | `F`, landed only | `B` / Circle |
 | Autopilot to the tracked pin | hold `G` 0.5 s | hold D-pad up 0.5 s |
 | Call / send away, on foot | hold `K` 0.8 s | - |
-| Bring the aircraft to you, on foot | double tap `K`: it lands about 3 m from you, door side towards you; double tap again while it comes to stop it | - |
+| Bring the aircraft to you, on foot | double tap `K`: it lands about 3 m from you, door side towards you, or says why there is no room and how far away it lands instead. Up to 150 m away with a clear line it flies straight over at its height. Double tap again while it comes to stop it | - |
 
 ## Configuration
 
-Mod Settings page "Cyberslop AV Flight": aircraft to call, your seat, fly the NCPD Night Hunter (off by default), price scale, fuel price, damage liability, livery; speed limit, gamepad throttle mode, invert climb stick, allow getting out in the air, vertical speed, autopilot speed; engine volume; control hints and units; keys; a debug log switch (off).
+Mod Settings page "Cyberslop AV Flight": aircraft to call, your seat, followers come along (on by default), fly the NCPD Night Hunter (off by default), price scale, fuel price, damage liability, livery; speed limit, gamepad throttle mode, invert climb stick, allow getting out in the air, vertical speed, autopilot speed; engine volume; control hints and units; keys; a debug log switch (off).
 
 ## Status
 
@@ -130,12 +134,15 @@ Mod Settings page "Cyberslop AV Flight": aircraft to call, your seat, fly the NC
 | 14, 15, 16 | Tap-to-land, departure climb, small fixes. Not flown. |
 | 17 | NCPD Night Hunter flight controls off by default (the author found it broken under the mod's controller; the cause was not looked into). Not flown. |
 | 18 | Seat choice. Not flown. |
-| 19 | Landing at your feet, automatic door, smooth touchdown, getting out in the air drops you beside the hull, double tap to fetch. Not flown. |
+| 19 | Landing at your feet, automatic door, smooth touchdown, getting out in the air drops you beside the hull, double tap to fetch. Flown: works. |
+| 20 to 22 | Touchdown at the resting height, obstacle stop, followers in the charter. Flown together with build 19. |
+| 23, 24 | Fetch message with the reason, door opens before you get out, stricter touchdown test. Flown. |
+| 25 | Fetch as a direct hop instead of a high climb; landing trace. Not flown yet. |
 
 Checked for this repository on 2026-11-24:
 - `tools/dav_heightmap.py` and `tools/gen.py`, run on the original inputs, reproduce the installed `HeightMap.reds`, `Data.reds` and `avflight.yaml` byte for byte.
 - All four simulators run. The three with pass/fail checks report "ALL OK" (the mission simulator: 24 autopilot cases, 0 failed); the fourth prints the speed and turn tables.
-- Two lines differ from the copy that was flown: the charter arrival time uses its formula again (a fixed 10 seconds had been left in for testing), and the debug log is off by default.
+- Two lines differ from the copy that was flown: the charter arrival time uses its formula again (a fixed 10 seconds had been left in for testing), and the debug log is off by default. Both are kept in build 25 (merged 2026-11-30).
 
 ## Compatibility
 
@@ -152,6 +159,8 @@ Checked for this repository on 2026-11-24:
 - The radio fix also gives two vanilla vehicles that share the same audio entry a car radio.
 - There is one flight controller: a hovering quest helicopter comes down when a charter arrives.
 - "Departure aborted (flight control fault)" was seen once in build 11. Build 15 changes the departure climb; whether that fixes it is not confirmed.
+- Your own landings and the fetch are sometimes handed back to the game's physics too early, up to about 2 m above the ground, and the aircraft drops the rest. The cause is open. Build 25 writes a landing trace to the game log (about ten lines a second on the last 4 m of each landing) to find it, together with a few lines per landing from build 23, even with the debug log off. Both are temporary.
+- Whether the game's AI seats followers in an aircraft at all is not proven; anyone not seated after 1.5 seconds is mounted directly. With three AMM companions, AMM may still try to send one to your seat.
 
 ## Engineering notes
 

@@ -1,4 +1,41 @@
 // Cyberslop AV Flight 1.0.0 - charter, pilot and Night Hunter state machine.
+// Build 25 (2026-11-29, test report on build 24: "the AV still lands too aggresively sometimes and too close to the ground";
+// "double tapping K makes the AV go all the way up before it goes back to V. it should be smarter and just go back to
+// V from where it stands"). The fetch is a direct hop now (Autopilot.reds). The landing: on build 24 the fetch was
+// again handed back in the air (1.47 m over the resting height, the hull read as standing still for 0.67 s while the
+// flight DLL reported 1.47 m/s of sink), cause not known. TEMPORARY: a landing trace (TdTrace: 10 lines a second under
+// 4 m, and 3 s after the hand-back) to see whether the hull really stops in the air or its position reads stale.
+// Build 24 (2026-11-29, test report after the first logged run: "landing still puts it a bit too close to the ground, it's clipping
+// with the ground"; "exiting doesn't open the door but rather teleports V out ... the door stays open for a few seconds
+// before closing when that happens and door should always open before exiting"). Log 14:31-14:32: V's own three landings
+// and the fetch were handed back to game physics 1.40 / 2.26 / 2.45 / 0.56 m over the resting height (the contact test
+// fired in the air), so the hull fell the rest; the charter's own arrival was handed back at 0.04 m. The contact test
+// now needs the hull to stand still (2 cm, up or down) for 0.3 s close to its resting height and 0.6 s higher up, and
+// no hand-back while it still rises. The door opens when V starts getting out (the exit state's start, Hooks.reds; the
+// aircraft's exit delay then runs before V leaves the seat) and closes 4 s after an exit in the air.
+// Build 23 (2026-11-29, test report after the first run of builds 19-22: "double tap K ... didn't move the AV to V's feet but
+// rather landed on the street", "when it lands it makes some clunky noise like its hitting something and the door is
+// not opening automatically (its inconsistent)"; the debug log was off, so there is no log of that run). A fetch that
+// finds no room at V's feet says so, with the reason and the distance. TEMPORARY: the fetch, landing-spot, touchdown,
+// resting-height, obstacle, door and crew lines are written with the debug log off too (LogAlways), plus a door
+// trace (TickDoor). The follower twitch V saw in that run is AMM's: the follower code is build 22's.
+// Build 22 (2026-11-29, code review of build 21): the follower code reworked. Hooks, input and
+// Despawn only set request fields, TickCrew does every list write (the hooks run on job threads). Getting out is two
+// steps: unmount, then the teleport once V stands outside and is at the exit point; the spots are checked (not in the
+// hull, ground under them, nothing between V and them). After an air exit V must stand still on something for 0.5 s.
+// A send-away waits until they are out. Wreck and lost pilot seat take them out too. Boarding orders are cancelled
+// when they are no longer wanted. Dead or despawned followers no longer hold a seat.
+// Build 21 (2026-11-28, design goal: "will followers allied npcs jump in the AV as well"): when V boards the charter, followers
+// within 20 m (AI role Follower with V as the target: AMM companions, Salvage androids, quest followers) are seated
+// in the free passenger seats (never the pilot seat, never V's seat), instantly; at 1.5 s anyone not seated gets a
+// low-level mount. Out on the ground: they are taken out and stood behind V. Out in the air: they stay aboard until V
+// is on the ground, then the same. Sent away / despawned with them aboard: taken out next to V first (ReleaseCrew).
+// Mod Settings Flight > "Followers come along" (default on).
+// Build 20 (2026-11-28, test report: "still coming a bit too close to the ground which makes it twitch", "if there is some
+// obstacle on the ground the AV will stop mid air before touching the obstacle"): handed back at its resting height
+// (per model, one odd reading ignored) instead of sinking until the hull stops (the springs then pushed it up);
+// ObstacleGuard stops every descent 1 m over a car / NPC / prop under the hull and moves to a clear spot after 6 s;
+// FindSpot and the autopilot's spot search reject spots with something standing on them (RayAny).
 // Build 19 (2026-11-28): the charter lands with its door side (left) towards V, the hull side about 3 m from V's
 // feet, on the flattest ground there (FindSpot); it turns to that heading high up and comes straight down. Touchdown by
 // gear contact (Touchdown), not by a remembered resting height: no more creeping / twitching just above the ground.
@@ -165,7 +202,22 @@ public class AVFSystem extends ScriptableSystem {
   private let m_tdRef: Float;
   private let m_tdStall: Float;
   private let m_tdSteady: Float;
-  private let m_restAGL: Float;
+  private let m_tdTraceT: Float;     // build 25, TEMPORARY: landing trace (TdTrace)
+  private let m_tdAfterT: Float;
+  private let m_tdAfterLogT: Float;
+  private let m_tdWhy: Int32;        // build 24: which test ended the landing (1 resting height, 2 below it, 3 contact)
+  private let m_exitDoorReq: Bool;   // build 24: V started getting out (set by the hook, served by the tick)
+  private let m_exitDoorT: Float;    // build 24: door opened for an exit that has not happened yet: closes again after this
+  private let m_doorAirT: Float;     // build 24: door left open after an exit in the air: closes after this
+  private let m_restBy: array<Float>;     // build 20: resting height per model index (-1 = not measured, see RestFor)
+  private let m_restCand: array<Float>;   // build 20: a different reading seen once (taken when the next one agrees)
+  private let m_anyFilter: QueryFilter;   // build 20: RayAny's collision groups
+  private let m_obT: Float;               // build 20: obstacle probe (ObstacleGuard)
+  private let m_obOn: Bool;
+  private let m_obTop: Float;
+  private let m_obHoldT: Float;
+  private let m_obNotified: Bool;
+  private let m_obSelfLogged: Bool;
   private let m_restMeasureT: Float;
   private persistent let p_open: Bool;
   private persistent let p_due: Int32;
@@ -202,6 +254,28 @@ public class AVFSystem extends ScriptableSystem {
   private let m_radioToken: ref<ResourceToken>;
   private let m_pilotID: EntityID;
 
+  // build 21 / 22: followers aboard the charter. Only TickCrew writes the list.
+  private let m_crew: array<ref<AVFCrew>>;
+  // build 23: FindSpot's report on the spots at V's feet
+  private let m_spotWhy: Int32;
+  private let m_spotFar: Bool;
+  private let m_doorTrace: Int32;      // build 23, TEMPORARY: last door state + range logged (TickDoor)
+  private let m_spotTop: Int32;        // the most frequent refusal, SpotLabel()
+  private let m_spotFetch: Bool;       // FindSpot runs for a double tap: its report goes to the log with the debug log off too
+  private let m_crewBoardReq: Bool;    // build 22: asked by the mount hook, done by TickCrew
+  private let m_crewBoardSlot: CName;
+  private let m_crewExitReq: Int32;    // build 22: 0 none, 1 out now, 2 V got out in the air
+  private let m_crewWhy: Int32;        // reason code of the exit, CrewWhy()
+  private let m_crewReadyT: Float;     // getting out: how long V has been outside and at the exit point
+  private let m_crewForced: Bool;      // getting out: the low-level unmount at 0.5 s is done
+  private let m_crewGroundT: Float;    // after an air exit: how long V has stood still on something
+  private let m_crewLastZ: Float;
+  private let m_crewAfter: Bool;       // a send-away waits for the followers to get out
+  private let m_crewAfterAbandoned: Bool;
+  private let m_crewState: Int32;    // 0 none, 1 aboard, 2 V out in the air (waits for V on the ground), 3 getting out
+  private let m_crewT: Float;
+  private let m_crewCheck: Bool;     // the 1.5 s seated check is still due
+
   // hover hold: an aircraft V left in the air (charter or Night Hunter) stops and holds its position unmanned
   // until it is boarded again, sent away, destroyed, or another aircraft needs the (single) flight controller
   private let m_hoverOn: Bool;
@@ -225,7 +299,28 @@ public class AVFSystem extends ScriptableSystem {
     this.m_hud.Init(this.m_gi);
     this.m_input = new AVFInput();
     this.m_input.Init(this.m_gi, this, this.m_settings);
-    this.m_restAGL = 0.6;
+    // build 20: resting height per model; the Excalibur's measured value to start with (see RestFor)
+    let n: Int32 = ArraySize(this.m_models);
+    ArrayResize(this.m_restBy, n);
+    ArrayResize(this.m_restCand, n);
+    let i: Int32 = 0;
+    while i < n {
+      this.m_restBy[i] = -1.0;
+      this.m_restCand[i] = -1.0;
+      i += 1;
+    };
+    if n > 0 {
+      this.m_restBy[0] = 0.66;
+    };
+    QueryFilter.AddGroup(this.m_anyFilter, n"Static");
+    QueryFilter.AddGroup(this.m_anyFilter, n"Terrain");
+    QueryFilter.AddGroup(this.m_anyFilter, n"Dynamic");
+    QueryFilter.AddGroup(this.m_anyFilter, n"Vehicle");
+    QueryFilter.AddGroup(this.m_anyFilter, n"Tank");
+    QueryFilter.AddGroup(this.m_anyFilter, n"AI");
+    QueryFilter.AddGroup(this.m_anyFilter, n"Destructible");
+    QueryFilter.AddGroup(this.m_anyFilter, n"Collider");
+    QueryFilter.AddGroup(this.m_anyFilter, n"Ragdoll");
     this.m_auto = new AVFAutopilot();
     this.m_auto.Init(this.m_gi);
   }
@@ -362,6 +457,11 @@ public class AVFSystem extends ScriptableSystem {
     AVFSystem.LogLine(this.m_gi, s);
   }
 
+  // build 23: a few lines that are written with the debug log off too (one per fetch, the follower trace)
+  private func LogAlways(s: String) -> Void {
+    FTLog("[AVFlight] " + s);
+  }
+
   // Seconds since the player attached. Never the raw sim time as a Float: on a long save (1.06e6 s) that only
   // resolves 0.125 s, which broke tap / hold timing and the frame time.
   public func Now() -> Float {
@@ -403,7 +503,7 @@ public class AVFSystem extends ScriptableSystem {
 
   // Nothing flies and nobody sits in an aircraft (en route, parked, wreck, a message showing): 4 ticks a second do.
   private func IdleTick() -> Bool {
-    return !this.m_flight.engaged && !IsDefined(this.m_pilotVeh) && !this.m_hadPilot;
+    return !this.m_flight.engaged && !IsDefined(this.m_pilotVeh) && !this.m_hadPilot && this.m_crewState < 2 && !this.m_crewBoardReq;
   }
 
   private func QueueWatch() -> Void {
@@ -431,6 +531,9 @@ public class AVFSystem extends ScriptableSystem {
   private func NeedsTick() -> Bool {
     if IsDefined(this.m_pilotVeh) || this.m_hadPilot || this.m_hoverOn {
       return true;
+    };
+    if this.m_crewState != 0 || this.m_crewExitReq != 0 || this.m_crewBoardReq {
+      return true;   // build 22: followers still to be seated or taken out
     };
     if this.m_hud.msgLeft > 0.0 {
       return true;
@@ -613,7 +716,7 @@ public class AVFSystem extends ScriptableSystem {
       this.m_hoverLand = false;
       this.m_auto.Stop();
       this.m_hud.Message("Your " + this.m_hoverModel.name + " holds its position. Come to me: double tap " + keyName + ".", 4.0);
-      this.Log("fetch called off by V: holding in the air");
+      this.LogAlways("fetch called off by V: holding in the air");
       this.StartTick();
       return;
     };
@@ -649,9 +752,12 @@ public class AVFSystem extends ScriptableSystem {
     };
     let spot: Vector4;
     let fwd: Vector4;
-    if !this.FindSpot(m, spot, fwd) {
+    this.m_spotFetch = true;
+    let gotSpot: Bool = this.FindSpot(m, spot, fwd);
+    this.m_spotFetch = false;
+    if !gotSpot {
       this.m_hud.Message("No open, flat spot at your feet for your " + m.name + ". Step into the open and double tap " + keyName + " again.", 6.0);
-      this.Log("fetch: no landing spot near V");
+      this.LogAlways("fetch: no landing spot near V");
       this.StartTick();
       return;
     };
@@ -669,20 +775,26 @@ public class AVFSystem extends ScriptableSystem {
       if !this.StartHover(veh, m, false) {
         this.m_flight.Disengage();
         veh.TurnEngineOn(false);
-        this.Log("fetch: the flight controller did not take it");
+        this.LogAlways("fetch: the flight controller did not take it");
         return;
       };
     };
     let pos: Vector4 = veh.GetWorldPosition();
     this.m_flight.UpdateAGL(0.0, true);
-    this.m_auto.StartFetch(spot, fwd, pos, this.m_flight);
+    this.m_auto.StartFetch(spot, fwd, pos, this.m_flight, m);
     this.m_hoverLand = true;
     this.m_blockOn = false;
     this.m_blockT = 0.0;
     this.ResetTouchdown();
     this.m_awayT = 0.0;
-    this.m_hud.Message("Your " + m.name + " is coming to you.", 5.0);
-    this.Log("fetch: " + (fromGround ? "from the ground" : "from the air") + ", spot " + FloatToStringPrec(this.HDist(spot, p.GetWorldPosition()), 1) + " m from V (hull centre), " + FloatToStringPrec(this.HDist(spot, pos), 0) + " m to fly, now at " + FloatToStringPrec(pos.Z, 0) + " m, spot at " + FloatToStringPrec(spot.Z, 0) + " m");
+    if this.m_spotFar {
+      // build 23 (2026-11-29, design goal: "didn't move the AV to V's feet but rather landed on the street"): say so, and why
+      let note: String = this.SpotLabel(this.m_spotTop);
+      this.m_hud.Message("No room for your " + m.name + " at your feet" + (StrLen(note) > 0 ? " (" + note + ")" : "") + ". It lands " + IntToString(RoundF(this.HDist(spot, p.GetWorldPosition()))) + " m from you.", 7.0);
+    } else {
+      this.m_hud.Message("Your " + m.name + " is coming to you.", 5.0);
+    };
+    this.LogAlways("fetch: " + (fromGround ? "from the ground" : "from the air") + ", spot " + FloatToStringPrec(this.HDist(spot, p.GetWorldPosition()), 1) + " m from V (hull centre), " + FloatToStringPrec(this.HDist(spot, pos), 0) + " m to fly, now at " + FloatToStringPrec(pos.Z, 0) + " m, spot at " + FloatToStringPrec(spot.Z, 0) + " m");
     this.StartTick();
   }
 
@@ -787,6 +899,11 @@ public class AVFSystem extends ScriptableSystem {
     let bestDev: Float = 10.0;
     let bestR: Float = 0.0;
     let ri: Int32 = 0;
+    // build 23: why the spots at V's feet (first two rings) were refused, CheckSpot's m_spotWhy
+    let why: array<Int32>;
+    ArrayResize(why, 9);
+    let closeTried: Int32 = 0;
+    let closeOk: Int32 = 0;
     for r in radii {
       if done {
         break;
@@ -800,7 +917,19 @@ public class AVFSystem extends ScriptableSystem {
         let f: Vector4 = new Vector4(-uy, ux, 0.0, 0.0);
         let s: Vector4;
         let dev: Float;
-        if this.CheckSpot(pos.X + r * ux, pos.Y + r * uy, pos.Z, f, m, ri < 2, s, dev) {
+        this.m_spotWhy = 0;
+        let ok: Bool = this.CheckSpot(pos.X + r * ux, pos.Y + r * uy, pos.Z, f, m, ri < 2, s, dev);
+        if ri < 2 {
+          closeTried += 1;
+          if ok {
+            closeOk += 1;
+          } else {
+            if this.m_spotWhy > 0 && this.m_spotWhy < 9 {
+              why[this.m_spotWhy] = why[this.m_spotWhy] + 1;
+            };
+          };
+        };
+        if ok {
           let score: Float = dev * 4.0 + Cast<Float>(ri) * 0.5 + Cast<Float>(oi) * 0.05;
           if !found || score < bestScore {
             found = true;
@@ -823,10 +952,52 @@ public class AVFSystem extends ScriptableSystem {
       };
       ri += 1;
     };
-    if found {
-      this.Log("landing spot: hull centre " + FloatToStringPrec(bestR, 1) + " m from V, ground within " + FloatToStringPrec(bestDev, 2) + " m over the footprint");
+    // build 23: what stood in the way at V's feet, for the message and the log
+    let top: Int32 = 0;
+    let wi: Int32 = 1;
+    let tally: String = "";
+    while wi < 9 {
+      if why[wi] > 0 {
+        tally += " " + IntToString(wi) + "x" + IntToString(why[wi]);
+        if top == 0 || why[wi] > why[top] {
+          top = wi;
+        };
+      };
+      wi += 1;
+    };
+    this.m_spotFar = !found || bestR > radii[1] + 0.1;
+    this.m_spotTop = top;
+    let report: String = (found ? "landing spot: hull centre " + FloatToStringPrec(bestR, 1) + " m from V, ground within " + FloatToStringPrec(bestDev, 2) + " m over the footprint" : "landing spot: none") + "; " + IntToString(closeOk) + " of " + IntToString(closeTried) + " spots at V's feet passed; refused (1 no ground, 2 slope, 3 other level, 4 roof over the middle, 5 roof over an end, 6 object in the middle, 7 object under the hull, 8 edge / drop):" + (StrLen(tally) > 0 ? tally : " none");
+    if this.m_spotFetch {
+      this.LogAlways(report);
+    } else {
+      if found {
+        this.Log(report);
+      };
     };
     return found;
+  }
+
+  private func SpotLabel(why: Int32) -> String {
+    switch why {
+      case 1:
+        return "no ground";
+      case 2:
+        return "ground not level";
+      case 3:
+        return "ground on another level";
+      case 4:
+        return "something overhead";
+      case 5:
+        return "something overhead";
+      case 6:
+        return "something standing there";
+      case 7:
+        return "something standing there";
+      case 8:
+        return "an edge or a drop";
+    };
+    return "";
   }
 
   // DAV's collision boxes: the Valgus / Mayhem tail reaches 15 m behind the origin (nose 9.4 m); the others are
@@ -843,14 +1014,21 @@ public class AVFSystem extends ScriptableSystem {
   private func CheckSpot(cx: Float, cy: Float, pz: Float, f: Vector4, m: ref<AVFModel>, close: Bool, out spot: Vector4, out dev: Float) -> Bool {
     let hit: TraceResult;
     if !this.Ray(new Vector4(cx, cy, pz + 20.0, 1.0), new Vector4(cx, cy, pz - 20.0, 1.0), hit) {
+      this.m_spotWhy = 1;
       return false;
     };
-    if hit.normal.Z < 0.94 || AbsF(hit.position.Z - pz) > (close ? 1.2 : 6.0) {
+    if hit.normal.Z < 0.94 {
+      this.m_spotWhy = 2;
+      return false;
+    };
+    if AbsF(hit.position.Z - pz) > (close ? 1.2 : 6.0) {
+      this.m_spotWhy = 3;
       return false;
     };
     let gz: Float = hit.position.Z;
     let sky: TraceResult;
     if this.Ray(new Vector4(cx, cy, gz + 1.0, 1.0), new Vector4(cx, cy, gz + 120.0, 1.0), sky) {
+      this.m_spotWhy = 4;
       return false;
     };
     let front: Float = m.length * 0.5 + 0.8;
@@ -866,27 +1044,179 @@ public class AVFSystem extends ScriptableSystem {
       let ey: Float = cy + f.Y * lf;
       let skyE: TraceResult;
       if this.Ray(new Vector4(ex, ey, gz + 1.5, 1.0), new Vector4(ex, ey, gz + 40.0, 1.0), skyE) {
+        this.m_spotWhy = 5;
         return false;
       };
       e += 1;
     };
-    // the footprint: four corners and the middle of both long sides, ground within 1 m of the centre's
+    // build 20: nothing standing on the spot: the World Static ray above does not see cars, NPCs or props
+    let mid: TraceResult;
+    if this.RayAny(new Vector4(cx, cy, gz + 8.0, 1.0), new Vector4(cx, cy, gz - 1.0, 1.0), mid) && mid.position.Z - gz > 0.1 {
+      this.m_spotWhy = 6;
+      return false;
+    };
+    // the footprint, build 20: a 5 x 3 grid over the hull outline (was 6 World Static points: a car parked in the
+    // middle was invisible), with the ray that sees cars, NPCs and props. Nothing more than 0.35 m over the ground
+    // under the centre, no drop of more than 1 m.
     dev = 0.0;
     let k: Int32 = 0;
-    while k < 6 {
-      let lr: Float = (k % 2 == 0) ? -hw : hw;
-      let lf2: Float = k < 2 ? front : (k < 4 ? -rear : 0.0);
-      let x: Float = cx + rx * lr + f.X * lf2;
-      let y: Float = cy + ry * lr + f.Y * lf2;
-      let h2: TraceResult;
-      if !this.Ray(new Vector4(x, y, gz + 8.0, 1.0), new Vector4(x, y, gz - 4.0, 1.0), h2) || AbsF(h2.position.Z - gz) > 1.0 {
-        return false;
+    while k < 15 {
+      let row: Int32 = k / 3;
+      let col: Int32 = k % 3;
+      if row != 2 || col != 1 {
+        let lf2: Float = row == 0 ? front : (row == 1 ? front * 0.5 : (row == 2 ? 0.0 : (row == 3 ? -rear * 0.5 : -rear)));
+        let lr: Float = Cast<Float>(col - 1) * hw;
+        let x: Float = cx + rx * lr + f.X * lf2;
+        let y: Float = cy + ry * lr + f.Y * lf2;
+        let h2: TraceResult;
+        if !this.RayAny(new Vector4(x, y, gz + 8.0, 1.0), new Vector4(x, y, gz - 4.0, 1.0), h2) {
+          this.m_spotWhy = 8;
+          return false;
+        };
+        let dz: Float = h2.position.Z - gz;
+        if dz > 0.35 {
+          this.m_spotWhy = 7;
+          return false;
+        };
+        if dz < -1.0 {
+          this.m_spotWhy = 8;
+          return false;
+        };
+        dev = MaxF(dev, AbsF(dz));
       };
-      dev = MaxF(dev, AbsF(h2.position.Z - gz));
       k += 1;
     };
     spot = new Vector4(cx, cy, gz, 1.0);
     return true;
+  }
+
+  // Build 20: a ray that also sees what the World Static ray does not: vehicles, NPCs, dynamic and destructible
+  // props (collision groups from engine\physics\collision_groups.json). Not the player (VUnderHull covers V).
+  private func RayAny(from: Vector4, to: Vector4, out hit: TraceResult) -> Bool {
+    return GameInstance.GetSpatialQueriesSystem(this.m_gi).SyncRaycastByQueryFilter(from, to, this.m_anyFilter, hit, false, false) && TraceResult.IsValid(hit);
+  }
+
+  // Build 20: resting height (origin over the ground, standing on its gear) per model. The Excalibur's is 0.66 m
+  // (measured 9 times in the author's game, 0.71 on one surface; one 1.00 m outlier on 11-24, after a landing on something).
+  // A model not measured yet: DAV's ground distance for it x 0.66 (the Excalibur's measured / DAV ratio), only a guess.
+  private func RestKnown(m: ref<AVFModel>) -> Bool {
+    return IsDefined(m) && m.index >= 0 && m.index < ArraySize(this.m_restBy) && this.m_restBy[m.index] > 0.0;
+  }
+
+  private func RestFor(m: ref<AVFModel>) -> Float {
+    if this.RestKnown(m) {
+      return this.m_restBy[m.index];
+    };
+    if !IsDefined(m) {
+      return 0.66;
+    };
+    if Equals(m.key, "manticore") {
+      return 1.5;
+    };
+    if Equals(m.key, "surveyor") {
+      return 2.3;
+    };
+    if Equals(m.key, "valgus") || Equals(m.key, "mayhem") {
+      return 0.53;
+    };
+    return 0.66;
+  }
+
+  // Build 20 (2026-11-28): "if there is some obstacle on the ground the AV will stop mid air before touching the
+  // obstacle". While it comes down (under 12 m over its resting height), 10 times a second, 9 points under the hull:
+  // RayAny from 0.15 m under the hull's lowest point (origin - resting height) down to the World Static ground at the
+  // same point. A car, an NPC or a prop 0.35 m or more over that ground, or static ground 0.7 m over the ground under
+  // the centre (a wall, a bench) = an obstacle. It then sinks no lower than 1 m over its top and waits there; the
+  // caller looks for a clear spot after 6 s. Returns true while it holds over one.
+  private func ObstacleClear() -> Void {
+    this.m_obOn = false;
+    this.m_obHoldT = 0.0;
+    this.m_obNotified = false;
+    this.m_obT = 0.0;
+  }
+
+  private func ProbeObstacle(veh: ref<VehicleObject>, m: ref<AVFModel>, rest: Float) -> Void {
+    let p: Vector4 = veh.GetWorldPosition();
+    let fw: Vector4 = veh.GetWorldForward();
+    let fl: Float = MaxF(SqrtF(fw.X * fw.X + fw.Y * fw.Y), 0.05);
+    let fx: Float = fw.X / fl;
+    let fy: Float = fw.Y / fl;
+    let rx: Float = fy;
+    let ry: Float = -fx;
+    let zs: Float = p.Z - rest - 0.15;
+    let gc: Float = this.m_flight.aglValid ? this.m_flight.groundZ : zs - 30.0;
+    let top: Float = -100000.0;
+    let selfHits: Int32 = 0;
+    let i: Int32 = 0;
+    while i < 9 {
+      let a: Int32 = i / 3;
+      let b: Int32 = i % 3;
+      let lf: Float = a == 0 ? m.length * 0.4 : (a == 1 ? 0.0 : -this.RearExt(m) * 0.8);
+      let lr: Float = Cast<Float>(b - 1) * m.width * 0.4;
+      let x: Float = p.X + rx * lr + fx * lf;
+      let y: Float = p.Y + ry * lr + fy * lf;
+      let st: TraceResult;
+      let sz: Float = gc;
+      if this.Ray(new Vector4(x, y, zs, 1.0), new Vector4(x, y, zs - 40.0, 1.0), st) {
+        sz = st.position.Z;
+      };
+      if sz - gc >= 0.7 {
+        top = MaxF(top, sz);   // static, much higher than the ground under the centre
+      };
+      let an: TraceResult;
+      if this.RayAny(new Vector4(x, y, zs, 1.0), new Vector4(x, y, sz - 0.05, 1.0), an) {
+        if zs - an.position.Z < 0.03 {
+          selfHits += 1;   // started inside something: the hull itself (resting height guessed too low)
+        } else {
+          if an.position.Z - sz >= 0.35 {
+            top = MaxF(top, an.position.Z);
+          };
+        };
+      };
+      i += 1;
+    };
+    let was: Bool = this.m_obOn;
+    this.m_obOn = top > -1000.0;
+    if this.m_obOn {
+      this.m_obTop = top;
+    };
+    if NotEquals(this.m_obOn, was) {
+      this.LogAlways(this.m_obOn ? "obstacle under the hull: top " + FloatToStringPrec(top - gc, 2) + " m over the ground, hull bottom " + FloatToStringPrec(p.Z - rest - gc, 2) + " m over it" : "obstacle gone");
+    };
+    if selfHits > 0 && !this.m_obSelfLogged {
+      this.m_obSelfLogged = true;
+      this.LogAlways("obstacle probe: " + IntToString(selfHits) + " of 9 rays started inside something (resting height " + FloatToStringPrec(rest, 2) + " m may be too low for this model)");
+    };
+  }
+
+  private func ObstacleGuard(dt: Float, veh: ref<VehicleObject>, m: ref<AVFModel>, rest: Float, h: Float, cmd: ref<AVFCmd>, pilot: Bool) -> Bool {
+    let sinking: Bool = !cmd.holdAlt && cmd.vz < 0.0;
+    if !sinking || h > 12.0 || h < 0.4 {
+      this.ObstacleClear();
+      return false;
+    };
+    this.m_obT -= dt;
+    if this.m_obT <= 0.0 {
+      this.m_obT = 0.1;
+      this.ProbeObstacle(veh, m, rest);
+    };
+    if !this.m_obOn {
+      this.m_obHoldT = 0.0;
+      return false;
+    };
+    let clear: Float = veh.GetWorldPosition().Z - rest - this.m_obTop;
+    // no lower than 1 m over its top, slowing down on the way (0.8 m/s per metre of clearance)
+    cmd.vz = MaxF(cmd.vz, ClampF(0.8 * (1.0 - clear), -3.0, 1.5));
+    let holding: Bool = clear < 1.6;
+    if holding {
+      this.m_obHoldT += dt;
+      if !this.m_obNotified {
+        this.m_obNotified = true;
+        let tall: String = FloatToStringPrec(MaxF(this.m_obTop - this.m_flight.groundZ, 0.0), 1);
+        this.m_hud.Message(pilot ? "Obstacle under the hull (" + tall + " m): move off it to land." : "Something is in the way under your " + m.name + " (" + tall + " m): it waits 1 m above it.", 5.0);
+      };
+    };
+    return holding;
   }
 
   // Build 19: V stands under the hull (its real outline + margin), below it and less than 15 m down.
@@ -923,35 +1253,98 @@ public class AVFSystem extends ScriptableSystem {
     return AtanF(h.X * fy - h.Y * fx, h.X * fx + h.Y * fy);
   }
 
-  // Build 19: touchdown by gear contact. A descent has been asked for (vz under -0.2 m/s) for 0.4 s, close to the
-  // ground (under 3 m over the remembered resting height), and the hull has not sunk 1 cm for 0.12 s: it stands on
-  // its gear, hand it back to the game now. Builds 8-18 waited for 4 cm over a remembered resting height that jumped
-  // between landings (0.66 / 1.00 m): too high = let go and dropped, too low = pushed into the ground for 0.7 s
-  // before the blocked test fired (the twitch V saw). Also down when it is 0.4 m under that resting height.
+  // Touchdown. Build 20 (2026-11-28, design goal: "still coming a bit too close to the ground which makes it twitch"): while
+  // the flight controller holds the hull, the game's wheel springs are off (Flight.Engage), so build 19's "sink until
+  // the hull stops" let it sink below the height its springs carry it at; at the hand-back the springs came on and
+  // pushed it up = the twitch. Now, for a model whose resting height is measured (RestKnown), it is handed back AT
+  // that height (4 cm over it), sinking at 0.3 m/s, and the springs take it from there. Fallbacks: the gear stopped
+  // it higher up (hull not 1 cm lower for 0.12 s with a descent asked for 0.4 s), or 0.15 m under the resting
+  // height. A model not measured yet only has the contact test (and its resting height is measured after it).
   private func ResetTouchdown() -> Void {
+    this.m_tdWhy = 0;
     this.m_tdOn = false;
     this.m_tdStall = 0.0;
     this.m_tdSteady = 0.0;
   }
 
-  private func Touchdown(dt: Float, vzCmd: Float, h: Float, z: Float) -> Bool {
-    // 3 m, like the old blocked test: the resting height of the bigger models was never measured (0.6 m assumed)
-    if vzCmd > -0.2 || h > 3.0 {
+  private func Touchdown(dt: Float, vzCmd: Float, h: Float, z: Float, known: Bool) -> Bool {
+    // 3 m, like the old blocked test: the resting height of a model not measured yet is only a guess
+    if vzCmd > -0.15 || h > 3.0 {
       this.ResetTouchdown();
       return false;
     };
     this.m_tdSteady += dt;
-    if h < -0.4 && this.m_tdSteady >= 0.2 {
+    if known && h <= 0.04 {
+      this.m_tdWhy = 1;
       return true;
     };
-    if !this.m_tdOn || z < this.m_tdRef - 0.01 {
+    if h < -0.15 && this.m_tdSteady >= 0.2 {
+      this.m_tdWhy = 2;
+      return true;
+    };
+    // build 24: contact = the hull stands still although a descent is asked. Build 19's test ("not 1 cm lower for
+    // 0.12 s") also counted a hull that paused or rose, and fired in the air (11-29 14:31: 1.40, 2.26, 2.45 and
+    // 0.56 m over the resting height, the hull fell the rest). Now: within 2 cm, up or down, for 0.3 s close to the
+    // resting height and 0.6 s higher up (standing on something).
+    if !this.m_tdOn || AbsF(z - this.m_tdRef) > 0.02 {
       this.m_tdOn = true;
       this.m_tdRef = z;
       this.m_tdStall = 0.0;
       return false;
     };
     this.m_tdStall += dt;
-    return this.m_tdSteady >= 0.4 && this.m_tdStall >= 0.12;
+    if this.m_tdSteady >= 0.4 && this.m_tdStall >= (h < 0.35 ? 0.3 : 0.6) {
+      this.m_tdWhy = 3;
+      return true;
+    };
+    return false;
+  }
+
+  // Build 25, TEMPORARY: what the hull does on the last 4 m of a landing, 10 lines a second: height over the resting
+  // height, the position's Z, the sink rate the flight DLL reports, the rate asked for, how long the contact test has
+  // seen it stand still, the DLL's ground flag, the engine.
+  private func TdTrace(dt: Float, tag: String, veh: ref<VehicleObject>, h: Float, vzCmd: Float, hold: Bool) -> Void {
+    if h > 4.0 {
+      this.m_tdTraceT = 0.0;
+      return;
+    };
+    this.m_tdTraceT -= dt;
+    if this.m_tdTraceT > 0.0 {
+      return;
+    };
+    this.m_tdTraceT = 0.1;
+    let gnd: Bool = this.m_flight.IsOnGround();
+    this.LogAlways("td " + tag + " h=" + FloatToStringPrec(h, 2) + " z=" + FloatToStringPrec(veh.GetWorldPosition().Z, 2) + " vz=" + FloatToStringPrec(this.m_flight.vzNow, 2) + " asked=" + (hold ? "hold" : FloatToStringPrec(vzCmd, 2)) + " still=" + FloatToStringPrec(this.m_tdStall, 2) + " gnd=" + ToString(gnd) + " eng=" + ToString(veh.IsEngineTurnedOn()));
+  }
+
+  // ... and for 3 s after the hand-back to game physics: where the hull goes from there
+  private func TdAfter(dt: Float) -> Void {
+    if this.m_tdAfterT <= 0.0 {
+      return;
+    };
+    this.m_tdAfterT -= dt;
+    this.m_tdAfterLogT -= dt;
+    if this.m_tdAfterLogT > 0.0 {
+      return;
+    };
+    this.m_tdAfterLogT = 0.2;
+    let veh: ref<VehicleObject> = this.AV();
+    if !IsDefined(veh) || !this.m_flight.bound || this.m_flight.engaged || !Equals(this.m_flight.vehID, this.m_avID) {
+      this.m_tdAfterT = 0.0;
+      return;
+    };
+    this.m_flight.UpdateAGL(0.0, true);
+    this.LogAlways("td after " + FloatToStringPrec(3.0 - this.m_tdAfterT, 1) + " s: " + (this.m_flight.aglValid ? FloatToStringPrec(this.m_flight.agl, 2) : "?") + " m over the ground, z=" + FloatToStringPrec(veh.GetWorldPosition().Z, 2) + " eng=" + ToString(veh.IsEngineTurnedOn()));
+  }
+
+  private func TdWhy() -> String {
+    if this.m_tdWhy == 1 {
+      return "at the resting height";
+    };
+    if this.m_tdWhy == 2 {
+      return "below the resting height";
+    };
+    return "contact, stood still " + FloatToStringPrec(this.m_tdStall, 2) + " s";
   }
 
   // Build 19 (2026-11-28): the front-left door (every charter model has it; DAV opened it the same way) opens when
@@ -981,7 +1374,7 @@ public class AVFSystem extends ScriptableSystem {
       evc.forceScene = false;
       GameInstance.GetPersistencySystem(this.m_gi).QueuePSEvent(ps.GetID(), ps.GetClassName(), evc);
     };
-    this.Log("door " + (open ? "opened" : "closed"));
+    this.LogAlways("door " + (open ? "opened" : "closed"));
   }
 
   private func CloseDoor(veh: ref<VehicleObject>) -> Void {
@@ -1004,6 +1397,14 @@ public class AVFSystem extends ScriptableSystem {
     let d: Float = this.HDist(e, pp);
     let dz: Float = AbsF(e.Z - pp.Z);
     let st: VehicleDoorState = this.DoorState(veh);
+    // build 23, TEMPORARY (2026-11-29, design goal: "the door is not opening automatically (its inconsistent)"): the door state
+    // the game reports and whether V is in range, one line per change
+    let near: Bool = d <= this.m_model.entryRadius + 2.5 && dz < 3.5;
+    let code: Int32 = EnumInt(st) * 2 + (near ? 1 : 0);
+    if code != this.m_doorTrace {
+      this.m_doorTrace = code;
+      this.LogAlways("door trace: state " + IntToString(EnumInt(st)) + ", V " + FloatToStringPrec(d, 1) + " m from the entry (opens within " + FloatToStringPrec(this.m_model.entryRadius + 2.5, 1) + "), " + FloatToStringPrec(dz, 1) + " m level difference");
+    };
     if d <= this.m_model.entryRadius + 2.5 && dz < 3.5 {
       if Equals(st, VehicleDoorState.Closed) {
         this.SendDoor(veh, true);
@@ -1098,6 +1499,20 @@ public class AVFSystem extends ScriptableSystem {
 
   private func SendAway(why: String) -> Void {
     let veh: ref<VehicleObject> = this.AV();
+    // build 22: followers aboard get out first (TickCrew, over a few ticks, or once V has landed after an air
+    // exit); TickCrew then calls SendAway again. Scalars only here: the call key runs outside the tick chain.
+    if this.m_crewState != 0 {
+      if !this.m_crewAfter {
+        this.m_crewAfterAbandoned = Equals(why, "abandoned");
+        this.m_crewAfter = true;
+        if this.m_crewState == 1 {
+          this.CrewAsk(1, 3);
+        };
+        this.m_hud.Message("Your followers get out first.", 3.0);
+        this.Log("send-away waits for the followers (crew state " + IntToString(this.m_crewState) + ")");
+      };
+      return;
+    };
     this.SettleBill(why);
     // no fly-out while the flight DLL is busy keeping the Night Hunter in the air (piloted or left hovering)
     if !IsDefined(veh) || IsDefined(this.m_pilotVeh) && this.m_isNH && this.m_airborne || this.m_hoverOn && this.m_hoverNH {
@@ -1174,6 +1589,9 @@ public class AVFSystem extends ScriptableSystem {
   }
 
   private func Despawn() -> Void {
+    // build 22: anyone still aboard is taken out and stood near V by TickCrew (the tick keeps running for it)
+    this.CrewAsk(1, 6);
+    this.m_crewAfter = false;
     if this.m_hoverOn && !this.m_hoverNH {
       this.EndHover(false, "the charter is gone");
     };
@@ -1284,6 +1702,7 @@ public class AVFSystem extends ScriptableSystem {
         this.m_mileageDone = true;
       };
       this.BeginPilot(veh);
+      this.CrewAskBoard(slot);   // build 22: TickCrew seats the followers
       if this.m_flight.engaged && Equals(this.m_flight.vehID, veh.GetEntityID()) {
         // boarded while the controller still flies it (left hovering, or not through Board): take over in the air
         this.EndHover(false, "boarded");
@@ -1318,6 +1737,9 @@ public class AVFSystem extends ScriptableSystem {
   private func BeginPilot(veh: ref<VehicleObject>) -> Void {
     this.m_pilotVeh = veh;
     this.m_pilotID = veh.GetEntityID();
+    this.m_exitDoorReq = false;
+    this.m_exitDoorT = 0.0;
+    this.m_doorAirT = 0.0;
     this.m_hadPilot = true;
     this.m_pilotT = 0.0;
     this.m_lostT = 0.0;
@@ -1340,6 +1762,15 @@ public class AVFSystem extends ScriptableSystem {
 
   public func InCharterSeat() -> Bool {
     return IsDefined(this.m_pilotVeh) && !this.m_isNH;
+  }
+
+  // Build 24 (2026-11-29, design goal: "door should always open before exiting"): called by the exit state's start (Hooks.reds).
+  // Only sets a field; TickPilot opens the door on the next tick. The aircraft's exit delay (avflight.yaml, 0.8-2.3 s)
+  // runs after this before V leaves the seat.
+  public func OnExitStart() -> Void {
+    if this.InCharterSeat() {
+      this.m_exitDoorReq = true;
+    };
   }
 
   public func OnPlayerUnmounted(veh: ref<VehicleObject>) -> Void {
@@ -1385,12 +1816,549 @@ public class AVFSystem extends ScriptableSystem {
       // now V is put beside the hull and falls from there (TickParked)
       this.m_exitTeleport = true;
       this.m_exitAir = wasAirborne;
+      // build 24: the door opened for the exit; in the air nothing closes it (TickDoor is off while it flies): 4 s
+      this.m_exitDoorReq = false;
+      this.m_exitDoorT = 0.0;
+      this.m_doorAirT = wasAirborne ? 4.0 : 0.0;
       this.m_restMeasureT = wasAirborne ? 0.0 : 1.5;
       this.m_awayT = 0.0;
+      // build 21: followers get out with V on the ground; in the air they stay aboard until V has landed
+      this.CrewAsk(wasAirborne ? 2 : 1, 1);   // build 22: only asks, TickCrew does it
       if holds {
         this.m_hud.Message("Your " + this.m_model.name + " holds its position. Bring it to you: double tap " + this.KeyLabel(this.m_settings.keyCall) + ". Send away: hold " + this.CallKeyName() + ".", 6.0);
       };
       this.Log("left the AV" + (wasAirborne ? (holds ? " in the air" : " in the air, no hover hold") : ""));
+    };
+  }
+
+  // ---------------------------------------------------------------- followers aboard (build 21, reworked in build 22)
+  // Build 22: the mount / unmount hooks, the input and Despawn only set scalar request fields (CrewAskBoard / CrewAsk);
+  // every list write and every mount, unmount and teleport happens in TickCrew on the tick chain.
+
+  // A follower of V: AI role Follower with V as its friendly / follow target (AMM companions, Salvage units, quest
+  // followers), alive, not defeated, a human or an android (drones and mechs have no seat animations).
+  private func IsFollower(npc: ref<NPCPuppet>) -> Bool {
+    if !IsDefined(npc) || npc.IsDead() || ScriptedPuppet.IsDefeated(npc) || !ScriptedPuppet.IsActive(npc) {
+      return false;
+    };
+    let t: gamedataNPCType = npc.GetNPCType();
+    if NotEquals(t, gamedataNPCType.Human) && NotEquals(t, gamedataNPCType.Android) {
+      return false;
+    };
+    let ai: ref<AIHumanComponent> = npc.GetAIControllerComponent();
+    if !IsDefined(ai) {
+      return false;
+    };
+    let role: ref<AIRole> = ai.GetAIRole();
+    if !IsDefined(role) || NotEquals(role.GetRoleEnum(), EAIRole.Follower) {
+      return false;
+    };
+    if ai.IsPlayerCompanion() {
+      return true;
+    };
+    let fr: ref<AIFollowerRole> = role as AIFollowerRole;
+    if IsDefined(fr) {
+      let ft: wref<GameObject> = fr.GetFollowTarget();
+      return IsDefined(ft) && ft.IsPlayer();
+    };
+    return false;
+  }
+
+  private func CrewIndex(id: EntityID) -> Int32 {
+    let i: Int32 = 0;
+    while i < ArraySize(this.m_crew) {
+      if IsDefined(this.m_crew[i].npc) && Equals(this.m_crew[i].npc.GetEntityID(), id) {
+        return i;
+      };
+      i += 1;
+    };
+    return -1;
+  }
+
+  private func CrewSeatTaken(seat: CName) -> Bool {
+    let i: Int32 = 0;
+    while i < ArraySize(this.m_crew) {
+      if Equals(this.m_crew[i].seat, seat) {
+        return true;
+      };
+      i += 1;
+    };
+    return false;
+  }
+
+  // Sitting in this vehicle (not just any vehicle)?
+  private func SeatedIn(obj: ref<GameObject>, vid: EntityID) -> Bool {
+    if !IsDefined(obj) || !VehicleComponent.IsMountedToVehicle(this.m_gi, obj) {
+      return false;
+    };
+    let info: MountingInfo = GameInstance.GetMountingFacility(this.m_gi).GetMountingInfoSingleWithObjects(obj);
+    return Equals(info.parentId, vid);
+  }
+
+  // From the mount hook: V sat down in the charter. Scalars only.
+  private func CrewAskBoard(slot: CName) -> Void {
+    this.m_crewAfter = false;   // boarding again cancels a send-away that was waiting for the followers
+    this.m_crewBoardSlot = slot;
+    this.m_crewBoardReq = true;
+  }
+
+  // From the unmount hook, the wreck check, a lost pilot seat and Despawn. kind 1 = out now, 2 = V got out in the
+  // air (they stay aboard until V stands on the ground). Scalars only.
+  private func CrewAsk(kind: Int32, why: Int32) -> Void {
+    this.m_crewBoardReq = false;
+    if this.m_crewState == 1 || (kind == 1 && this.m_crewState == 2) {
+      this.m_crewWhy = why;
+      this.m_crewExitReq = kind;
+    };
+  }
+
+  private func CrewWhy() -> String {
+    switch this.m_crewWhy {
+      case 1:
+        return "V got out";
+      case 2:
+        return "V is on the ground";
+      case 3:
+        return "the charter is sent away";
+      case 4:
+        return "the charter is destroyed";
+      case 5:
+        return "pilot seat lost";
+      case 6:
+        return "the charter is gone";
+      case 7:
+        return "20 s after V got out in the air";
+    };
+    return "?";
+  }
+
+  private func CancelCrewCmd(m: ref<AVFCrew>, mount: Bool) -> Void {
+    if !IsDefined(m.npc) {
+      return;
+    };
+    let ai: ref<AIHumanComponent> = m.npc.GetAIControllerComponent();
+    if mount {
+      if IsDefined(m.inCmd) && IsDefined(ai) {
+        ai.CancelCommand(m.inCmd);
+      };
+      m.inCmd = null;
+    } else {
+      if IsDefined(m.outCmd) && IsDefined(ai) {
+        ai.CancelCommand(m.outCmd);
+      };
+      m.outCmd = null;
+    };
+  }
+
+  // V sits in the charter (vSlot): seat the followers near V in the free passenger seats. Runs from TickCrew.
+  private func BoardCrew(veh: ref<VehicleObject>, vSlot: CName) -> Void {
+    let p: ref<PlayerPuppet> = this.Player();
+    if !IsDefined(this.m_settings) || !this.m_settings.bringFollowers || !IsDefined(p) || !IsDefined(veh) {
+      return;
+    };
+    let vid: EntityID = veh.GetEntityID();
+    let i: Int32;
+    // V boarded again while they were still aboard or getting out: whoever still sits in the charter stays; the
+    // dead, the despawned and those already outside are dropped (the scan below seats the ones near V again)
+    i = ArraySize(this.m_crew) - 1;
+    while i >= 0 {
+      let m: ref<AVFCrew> = this.m_crew[i];
+      this.CancelCrewCmd(m, false);
+      if !IsDefined(m.npc) || m.npc.IsDead() || !this.SeatedIn(m.npc, vid) {
+        this.CancelCrewCmd(m, true);
+        ArrayErase(this.m_crew, i);
+      };
+      i -= 1;
+    };
+    let seats: array<CName>;
+    ArrayPush(seats, n"seat_front_right");
+    ArrayPush(seats, n"seat_back_left");
+    ArrayPush(seats, n"seat_back_right");
+    let free: array<CName>;
+    i = 0;
+    while i < ArraySize(seats) {
+      let s: CName = seats[i];
+      if !Equals(s, vSlot) && !this.CrewSeatTaken(s) && VehicleComponent.HasSlot(this.m_gi, veh, s) && !VehicleComponent.IsSlotOccupied(this.m_gi, vid, s) {
+        ArrayPush(free, s);
+      };
+      i += 1;
+    };
+    let npcs: array<ref<NPCPuppet>> = p.GetNPCsAroundObject(20.0);
+    let added: Int32 = 0;
+    let left: Int32 = 0;
+    i = 0;
+    while i < ArraySize(npcs) {
+      let npc: ref<NPCPuppet> = npcs[i];
+      if this.IsFollower(npc) && this.CrewIndex(npc.GetEntityID()) < 0 {
+        if VehicleComponent.IsMountedToVehicle(this.m_gi, npc) {
+          if this.SeatedIn(npc, vid) {
+            // already in the charter (seated by another mod, or left over): tracked from now on, so it gets out with V
+            let info: MountingInfo = GameInstance.GetMountingFacility(this.m_gi).GetMountingInfoSingleWithObjects(npc);
+            let am: ref<AVFCrew> = new AVFCrew();
+            am.npc = npc;
+            am.seat = info.slotId.id;
+            ArrayPush(this.m_crew, am);
+            this.LogAlways("crew: " + TDBID.ToStringDEBUG(npc.GetRecordID()) + " already in " + NameToString(am.seat) + ", tracked");
+          };
+        } else {
+          if ArraySize(free) > 0 {
+            let nm: ref<AVFCrew> = new AVFCrew();
+            nm.npc = npc;
+            nm.seat = free[0];
+            ArrayErase(free, 0);
+            this.MountCrew(nm, veh, false);
+            ArrayPush(this.m_crew, nm);
+            added += 1;
+            this.LogAlways("crew: " + TDBID.ToStringDEBUG(npc.GetRecordID()) + " -> " + NameToString(nm.seat));
+          } else {
+            left += 1;
+          };
+        };
+      };
+      i += 1;
+    };
+    if ArraySize(this.m_crew) > 0 {
+      this.m_crewState = 1;
+      this.m_crewT = 0.0;
+      this.m_crewCheck = added > 0;
+    } else {
+      this.m_crewState = 0;
+      this.m_crewCheck = false;
+    };
+    if added > 0 || left > 0 {
+      let msg: String = "";
+      if added == 1 {
+        msg = "1 follower boards with you.";
+      };
+      if added > 1 {
+        msg = IntToString(added) + " followers board with you.";
+      };
+      if left > 0 {
+        msg += (added > 0 ? " " : "") + (left == 1 ? "1 follower stays behind: no free seat." : IntToString(left) + " followers stay behind: no free seat.");
+      };
+      this.m_hud.Message(msg, 4.0);
+      this.LogAlways("crew: " + IntToString(added) + " seated, " + IntToString(left) + " left behind (no seat), " + IntToString(ArraySize(this.m_crew)) + " aboard, V in " + NameToString(vSlot));
+    };
+  }
+
+  // lowLevel = false: AI mount command (the AI knows it sits there); true: the mounting facility directly (fallback)
+  private func MountCrew(m: ref<AVFCrew>, veh: ref<VehicleObject>, lowLevel: Bool) -> Void {
+    let md: ref<MountEventData> = new MountEventData();
+    md.slotName = m.seat;
+    md.mountParentEntityId = veh.GetEntityID();
+    md.isInstant = true;
+    md.ignoreHLS = true;
+    if lowLevel {
+      let slot: MountingSlotId;
+      slot.id = m.seat;
+      let info: MountingInfo;
+      info.childId = m.npc.GetEntityID();
+      info.parentId = veh.GetEntityID();
+      info.slotId = slot;
+      let req: ref<MountingRequest> = new MountingRequest();
+      req.lowLevelMountingInfo = info;
+      req.mountData = md;
+      GameInstance.GetMountingFacility(this.m_gi).Mount(req);
+      return;
+    };
+    let cmd: ref<AIMountCommand> = new AIMountCommand();
+    cmd.mountData = md;
+    m.inCmd = cmd;
+    m.npc.GetAIControllerComponent().SendCommand(cmd);
+  }
+
+  private func UnmountCrew(m: ref<AVFCrew>, veh: ref<VehicleObject>) -> Void {
+    if !VehicleComponent.IsMountedToVehicle(this.m_gi, m.npc) {
+      return;
+    };
+    let ai: ref<AIHumanComponent> = m.npc.GetAIControllerComponent();
+    if !IsDefined(ai) {
+      return;
+    };
+    let md: ref<MountEventData> = new MountEventData();
+    md.slotName = m.seat;
+    md.isInstant = true;
+    md.ignoreHLS = true;
+    if IsDefined(veh) {
+      md.mountParentEntityId = veh.GetEntityID();
+    };
+    let cmd: ref<AIUnmountCommand> = new AIUnmountCommand();
+    cmd.mountData = md;
+    m.outCmd = cmd;
+    ai.SendCommand(cmd);
+  }
+
+  // The mounting facility directly, for anyone the AI command did not get out.
+  private func ForceOut(npc: ref<ScriptedPuppet>) -> Void {
+    let info: MountingInfo = GameInstance.GetMountingFacility(this.m_gi).GetMountingInfoSingleWithObjects(npc);
+    let un: ref<UnmountingRequest> = new UnmountingRequest();
+    un.lowLevelMountingInfo = info;
+    let md: ref<MountEventData> = new MountEventData();
+    md.isInstant = true;
+    un.mountData = md;
+    GameInstance.GetMountingFacility(this.m_gi).Unmount(un);
+  }
+
+  // Step 1 of getting out: a boarding order still pending is cancelled, the AI is told to get out. TickCrew does
+  // the rest: low-level unmount at 0.5 s for anyone still seated, then the teleport once V stands outside.
+  private func CrewOut() -> Void {
+    if ArraySize(this.m_crew) == 0 {
+      this.m_crewState = 0;
+      return;
+    };
+    let veh: ref<VehicleObject> = this.AV();
+    let i: Int32 = 0;
+    while i < ArraySize(this.m_crew) {
+      let m: ref<AVFCrew> = this.m_crew[i];
+      if IsDefined(m.npc) {
+        this.CancelCrewCmd(m, true);
+        this.UnmountCrew(m, veh);
+      };
+      i += 1;
+    };
+    this.m_crewState = 3;
+    this.m_crewT = 0.0;
+    this.m_crewReadyT = 0.0;
+    this.m_crewForced = false;
+    this.m_crewCheck = false;
+    this.LogAlways("crew: getting out (" + this.CrewWhy() + ")");
+  }
+
+  // A place to stand at c: not on another follower's spot, not inside or under the charter, ground under it near
+  // V's level, and (los) nothing between V and it. spot = c on that ground.
+  private func CrewSpotOk(from: Vector4, c: Vector4, veh: ref<VehicleObject>, los: Bool, used: array<Vector4>, out spot: Vector4) -> Bool {
+    let i: Int32 = 0;
+    while i < ArraySize(used) {
+      if this.HDist(used[i], c) < 0.9 {
+        return false;
+      };
+      i += 1;
+    };
+    if IsDefined(veh) && IsDefined(this.m_model) {
+      let vp: Vector4 = veh.GetWorldPosition();
+      if AbsF(vp.Z - from.Z) < this.m_model.height + 3.0 {
+        let vf: Vector4 = veh.GetWorldForward();
+        let vr: Vector4 = veh.GetWorldRight();
+        let dx: Float = c.X - vp.X;
+        let dy: Float = c.Y - vp.Y;
+        let lx: Float = dx * vr.X + dy * vr.Y;
+        let ly: Float = dx * vf.X + dy * vf.Y;
+        if AbsF(lx) < this.m_model.width * 0.5 + 0.6 && AbsF(ly) < this.m_model.length * 0.5 + 0.6 {
+          return false;
+        };
+      };
+    };
+    let hit: TraceResult;
+    if !this.RayAny(new Vector4(c.X, c.Y, from.Z + 1.2, 1.0), new Vector4(c.X, c.Y, from.Z - 1.5, 1.0), hit) {
+      return false;
+    };
+    if hit.normal.Z < 0.7 {
+      return false;
+    };
+    let gz: Float = hit.position.Z;
+    if los {
+      let h2: TraceResult;
+      if this.RayAny(new Vector4(from.X, from.Y, from.Z + 1.0, 1.0), new Vector4(c.X, c.Y, gz + 1.0, 1.0), h2) {
+        return false;
+      };
+    };
+    spot = new Vector4(c.X, c.Y, gz + 0.05, 1.0);
+    return true;
+  }
+
+  // Step 2 of getting out: stand the crew near V. Tried in this order, each spot checked by CrewSpotOk: a row
+  // 1.6 m behind V, beside V, in front, then rings of 3.5 m and 5.5 m around V. vInside (V still sits in the
+  // charter, only after a wreck or a timeout): no line-of-sight test, the hull would block every spot.
+  private func PlaceCrew(vInside: Bool) -> Void {
+    let p: ref<PlayerPuppet> = this.Player();
+    let n: Int32 = ArraySize(this.m_crew);
+    if IsDefined(p) && n > 0 {
+      let pos: Vector4 = p.GetWorldPosition();
+      let fwd: Vector4 = p.GetWorldForward();
+      fwd.Z = 0.0;
+      fwd = Vector4.Normalize(fwd);
+      let right: Vector4 = new Vector4(fwd.Y, -fwd.X, 0.0, 0.0);
+      let face: EulerAngles = p.GetWorldOrientation().ToEulerAngles();
+      let veh: ref<VehicleObject> = this.AV();
+      // offsets from V: X = to the right, Y = forward
+      let cand: array<Vector4>;
+      let j: Int32 = 0;
+      while j < n {
+        ArrayPush(cand, new Vector4((Cast<Float>(j) - Cast<Float>(n - 1) * 0.5) * 1.3, -1.6, 0.0, 0.0));
+        j += 1;
+      };
+      ArrayPush(cand, new Vector4(1.4, 0.0, 0.0, 0.0));
+      ArrayPush(cand, new Vector4(-1.4, 0.0, 0.0, 0.0));
+      ArrayPush(cand, new Vector4(2.7, 0.0, 0.0, 0.0));
+      ArrayPush(cand, new Vector4(-2.7, 0.0, 0.0, 0.0));
+      ArrayPush(cand, new Vector4(1.4, 1.6, 0.0, 0.0));
+      ArrayPush(cand, new Vector4(-1.4, 1.6, 0.0, 0.0));
+      ArrayPush(cand, new Vector4(0.0, 2.4, 0.0, 0.0));
+      j = 0;
+      while j < 16 {
+        let r: Float = j < 8 ? 3.5 : 5.5;
+        let a: Float = Cast<Float>(j % 8) * 0.7854;
+        ArrayPush(cand, new Vector4(r * SinF(a), -r * CosF(a), 0.0, 0.0));
+        j += 1;
+      };
+      let used: array<Vector4>;
+      let placed: Int32 = 0;
+      let blind: Int32 = 0;
+      let i: Int32 = 0;
+      while i < n {
+        let m: ref<AVFCrew> = this.m_crew[i];
+        if IsDefined(m.npc) {
+          this.CancelCrewCmd(m, false);
+          this.CancelCrewCmd(m, true);
+          if VehicleComponent.IsMountedToVehicle(this.m_gi, m.npc) {
+            this.ForceOut(m.npc);
+            this.LogAlways("crew: " + TDBID.ToStringDEBUG(m.npc.GetRecordID()) + " still seated at the teleport");
+          };
+          let spot: Vector4;
+          let found: Bool = false;
+          let k: Int32 = 0;
+          while k < ArraySize(cand) && !found {
+            let c: Vector4 = pos + fwd * cand[k].Y + right * cand[k].X;
+            c.Z = pos.Z;
+            found = this.CrewSpotOk(pos, c, veh, !vInside, used, spot);
+            k += 1;
+          };
+          if !found {
+            // nowhere checked out (V in water, on a ledge, boxed in): beside V, alternating right / left, on
+            // V's own line (the ground V stands on is the only ground known to be good)
+            spot = pos + right * (Cast<Float>(i / 2 + 1) * 0.9 * (i % 2 == 0 ? 1.0 : -1.0));
+            spot.Z = pos.Z + 0.05;
+            spot.W = 1.0;
+            blind += 1;
+          };
+          ArrayPush(used, spot);
+          GameInstance.GetTeleportationFacility(this.m_gi).Teleport(m.npc, spot, face);
+          placed += 1;
+        };
+        i += 1;
+      };
+      this.LogAlways("crew: " + IntToString(placed) + " stood near V" + (blind > 0 ? ", " + IntToString(blind) + " without a checked spot" : "") + (IsDefined(veh) ? "" : " (charter gone)"));
+    };
+    ArrayClear(this.m_crew);
+    this.m_crewState = 0;
+    this.m_crewCheck = false;
+  }
+
+  private func TickCrew(dt: Float) -> Void {
+    let veh: ref<VehicleObject> = this.AV();
+    let p: ref<PlayerPuppet> = this.Player();
+    // requests from the hooks
+    if this.m_crewBoardReq {
+      this.m_crewBoardReq = false;
+      if IsDefined(veh) && IsDefined(this.m_pilotVeh) && !this.m_isNH {
+        this.m_crewExitReq = 0;   // out and in again between two ticks: they stay
+        this.BoardCrew(veh, this.m_crewBoardSlot);
+      };
+    };
+    let ask: Int32 = this.m_crewExitReq;
+    if ask != 0 {
+      this.m_crewExitReq = 0;
+      if ask == 2 && this.m_crewState == 1 {
+        this.m_crewState = 2;
+        this.m_crewT = 0.0;
+        this.m_crewGroundT = 0.0;
+        this.m_crewLastZ = IsDefined(p) ? p.GetWorldPosition().Z : 0.0;
+        this.LogAlways("crew: V out in the air, followers stay aboard until V is on the ground");
+      } else {
+        if ask == 1 && (this.m_crewState == 1 || this.m_crewState == 2) {
+          this.CrewOut();
+        };
+      };
+    };
+    if this.m_crewState == 0 {
+      return;
+    };
+    this.m_crewT += dt;
+    if !IsDefined(veh) && this.m_crewState != 3 {
+      this.m_crewWhy = 6;
+      this.CrewOut();
+      return;
+    };
+    if this.m_crewState == 1 {
+      if this.m_crewCheck && this.m_crewT >= 1.5 {
+        this.m_crewCheck = false;
+        let i: Int32 = 0;
+        let fixed: Int32 = 0;
+        while i < ArraySize(this.m_crew) {
+          let m: ref<AVFCrew> = this.m_crew[i];
+          if IsDefined(m.npc) && !VehicleComponent.IsMountedToVehicle(this.m_gi, m.npc) {
+            this.CancelCrewCmd(m, true);   // or the AI carries the order out later, after the exit
+            this.MountCrew(m, veh, true);
+            fixed += 1;
+          };
+          i += 1;
+        };
+        this.LogAlways("crew: seated check at 1.5 s, " + IntToString(fixed) + " not seated by the AI command (low-level mount sent)");
+      };
+      return;
+    };
+    if this.m_crewState == 2 {
+      // V got out in the air: wait until V stands still on something for 0.5 s (or 20 s). Not while V still
+      // waits for the teleport beside the hull (V is on the roof then), not while V is falling past something.
+      if !IsDefined(p) || this.m_exitTeleport || VehicleComponent.IsMountedToVehicle(this.m_gi, p) {
+        this.m_crewGroundT = 0.0;
+      } else {
+        let pp: Vector4 = p.GetWorldPosition();
+        let dz: Float = AbsF(pp.Z - this.m_crewLastZ);
+        this.m_crewLastZ = pp.Z;
+        let hit: TraceResult;
+        let down: Bool = this.RayAny(new Vector4(pp.X, pp.Y, pp.Z + 0.3, 1.0), new Vector4(pp.X, pp.Y, pp.Z - 0.6, 1.0), hit);
+        if down && dz < 1.0 * dt + 0.02 {
+          this.m_crewGroundT += dt;
+        } else {
+          this.m_crewGroundT = 0.0;
+        };
+      };
+      if this.m_crewGroundT >= 0.5 || this.m_crewT > 20.0 {
+        this.m_crewWhy = this.m_crewGroundT >= 0.5 ? 2 : 7;
+        this.CrewOut();
+      };
+      return;
+    };
+    // state 3: getting out
+    let vInside: Bool = IsDefined(veh) && this.SeatedIn(p, veh.GetEntityID());
+    if !vInside && !this.m_exitTeleport {
+      this.m_crewReadyT += dt;   // V is out and has been put at the exit point
+    } else {
+      this.m_crewReadyT = 0.0;
+    };
+    let seated: Int32 = 0;
+    let k: Int32 = 0;
+    while k < ArraySize(this.m_crew) {
+      let c: ref<AVFCrew> = this.m_crew[k];
+      if IsDefined(c.npc) && VehicleComponent.IsMountedToVehicle(this.m_gi, c.npc) {
+        seated += 1;
+        if !this.m_crewForced && this.m_crewT >= 0.5 {
+          this.CancelCrewCmd(c, false);
+          this.ForceOut(c.npc);
+        };
+      };
+      k += 1;
+    };
+    if !this.m_crewForced && this.m_crewT >= 0.5 {
+      this.m_crewForced = true;
+      if seated > 0 {
+        this.LogAlways("crew: " + IntToString(seated) + " not out by the AI command at 0.5 s (low-level unmount sent)");
+      };
+    };
+    let ready: Bool = this.m_crewReadyT >= 0.3 && this.m_crewT >= 0.3 && (seated == 0 || this.m_crewT >= 1.5);
+    if ready || this.m_crewT >= 6.0 {
+      if !ready {
+        this.LogAlways("crew: 6 s and " + (vInside ? "V is still aboard" : "not everyone is out") + ", placed anyway");
+      };
+      this.PlaceCrew(vInside);
+      // a send-away that waited for them
+      if this.m_crewAfter {
+        this.m_crewAfter = false;
+        if Equals(this.m_state, AVFState.Parked) || Equals(this.m_state, AVFState.Arriving) {
+          this.SendAway(this.m_crewAfterAbandoned ? "abandoned" : "sent away");
+        };
+      };
     };
   }
 
@@ -1462,7 +2430,7 @@ public class AVFSystem extends ScriptableSystem {
       this.m_hoverLand = false;
       this.Log("hover landing dropped: the autopilot was reset");
     };
-    let restH: Float = this.m_hoverNH ? this.m_nhRest : this.m_restAGL;
+    let restH: Float = this.m_hoverNH ? this.m_nhRest : this.RestFor(m);
     if this.m_hoverLand {
       let vsL: Float = this.m_flight.vScale;
       let res: Int32 = this.m_auto.Step(dt, veh, m, this.m_flight, cmd, MinF(MinF(Cast<Float>(this.m_settings.autopilotSpeed) / 3.6, 30.0), this.VmaxEff(m)), restH, vsL);
@@ -1479,6 +2447,27 @@ public class AVFSystem extends ScriptableSystem {
         // (the old circle of half the length + 2 m would have stopped every landing 3 m from V's feet)
         if this.m_auto.Descending() && cmd.vz < 0.0 && this.VUnderHull(veh, m, 1.0) {
           cmd.vz = 0.0;
+        };
+        // build 20: never onto a car, an NPC or a prop: waits 1 m above it; still there after 6 s = another spot
+        // near V (StartFetch again: it climbs, flies over and comes down there)
+        if !this.m_hoverNH && this.m_auto.Descending() {
+          let hG: Float = this.m_flight.aglValid ? this.m_flight.agl - restH : 50.0;
+          if this.ObstacleGuard(dt, veh, m, restH, hG, cmd, false) && this.m_obHoldT > 6.0 {
+            this.m_obHoldT = 0.0;
+            let ns: Vector4;
+            let nf: Vector4;
+            if this.FindSpot(m, ns, nf) && this.HDist(ns, this.m_auto.spot) > 3.0 {
+              this.ObstacleClear();
+              this.ResetTouchdown();
+              this.m_auto.StartFetch(ns, nf, veh.GetWorldPosition(), this.m_flight, m);
+              this.m_hud.Message("Your " + m.name + " moves to a clear spot next to you.", 4.0);
+              this.LogAlways("obstacle: fetch moves to a new spot " + FloatToStringPrec(this.HDist(veh.GetWorldPosition(), ns), 0) + " m away");
+            } else {
+              this.LogAlways("obstacle: no other clear spot near V, waiting");
+            };
+          };
+        } else {
+          this.ObstacleClear();
         };
       };
     };
@@ -1509,10 +2498,11 @@ public class AVFSystem extends ScriptableSystem {
         this.BlockedDescent(dt, down && cmd.vz < 0.0 && h < 3.0, z);
         landed = down && (h < 0.3 || this.m_flight.IsOnGround() && h < 0.15 || this.m_blockT > 0.7);
       } else {
-        landed = this.Touchdown(dt, (down && !cmd.holdAlt) ? cmd.vz : 0.0, h, z);
+        landed = this.Touchdown(dt, (down && !cmd.holdAlt) ? cmd.vz : 0.0, h, z, this.RestKnown(m));
+        this.TdTrace(dt, "fetch", veh, h, cmd.vz, cmd.holdAlt || !down);
       };
-      if landed && this.m_flight.vzNow > -1.5 && AbsF(this.m_flight.vfNow) < 1.5 {
-        this.Log("touchdown: " + FloatToStringPrec(h, 2) + " m over the resting height " + FloatToStringPrec(restH, 2) + " m");
+      if landed && this.m_flight.vzNow > -1.5 && this.m_flight.vzNow < 0.5 && AbsF(this.m_flight.vfNow) < 1.5 {
+        this.LogAlways("touchdown: " + FloatToStringPrec(h, 2) + " m over the resting height " + FloatToStringPrec(restH, 2) + " m (" + this.TdWhy() + ", sinking " + FloatToStringPrec(-this.m_flight.vzNow, 2) + " m/s)");
         this.ResetTouchdown();
         this.HoverLanded(veh);
         return;
@@ -1549,11 +2539,13 @@ public class AVFSystem extends ScriptableSystem {
       this.m_hud.Message("The Night Hunter has landed.", 4.0);
     } else {
       this.m_restMeasureT = 1.5;
+      this.m_tdAfterT = 3.0;
+      this.m_tdAfterLogT = 0.0;
       this.m_awayT = 0.0;
       this.m_doorT = 0.0;   // build 19: the door opens at once when V stands next to it
       this.m_hud.Message("Your " + m.name + " has landed. Board: " + this.KeyLabel(this.m_settings.keyBoard) + " at the door. Send away: hold " + this.CallKeyName() + ".", 6.0);
     };
-    this.Log("fetch: " + m.name + " landed");
+    this.LogAlways("fetch: " + m.name + " landed");
   }
 
   // Exit blocked + saving locked while airborne (an autosave in the air would load V without the aircraft).
@@ -1583,6 +2575,7 @@ public class AVFSystem extends ScriptableSystem {
   // The piloted vehicle went away without an unmount event (deleted, streamed out, V pulled out by a scene,
   // a teleport or death): same cleanup as an unmount, so the save lock and the exit block never stay behind.
   private func PilotLost(why: String) -> Void {
+    let crewAir: Bool = this.m_airborne;
     this.m_hadPilot = false;
     this.m_input.StopPilot();
     // only the piloted aircraft's own binding: the controller may be holding another aircraft in a hover
@@ -1605,6 +2598,7 @@ public class AVFSystem extends ScriptableSystem {
       this.m_state = AVFState.Parked;
       this.m_exitTeleport = false;
       this.m_restMeasureT = 0.0;
+      this.CrewAsk(crewAir ? 2 : 1, 5);   // build 22: the followers do not stay in an aircraft V has left
     };
     this.m_hud.Hide();
     this.m_auto.Stop();
@@ -1631,9 +2625,11 @@ public class AVFSystem extends ScriptableSystem {
       this.Log("diag3 tick n=" + IntToString(this.m_tickN) + " state=" + IntToString(EnumInt(this.m_state)) + " dt=" + FloatToStringPrec(dt, 4) + " eta in " + FloatToStringPrec(this.m_etaAt - now, 1) + " inVehicle=" + ToString(this.PlayerInVehicle()));
     };
     if dt > 0.0 {
+      this.TickCrew(dt);   // build 21
       this.TickCharter(dt, now);
       this.TickPilot(dt, now);
       this.TickHover(dt);
+      this.TdAfter(dt);   // build 25, TEMPORARY
       this.m_hud.Age(dt);
       this.TickHud(dt, now);
       this.TickAudio(dt);
@@ -1781,6 +2777,7 @@ public class AVFSystem extends ScriptableSystem {
     };
     this.m_state = AVFState.Wreck;
     this.m_wreckT = 0.0;
+    this.CrewAsk(1, 4);   // build 22: out of the wreck
     return true;
   }
 
@@ -1807,11 +2804,17 @@ public class AVFSystem extends ScriptableSystem {
       face.Yaw = this.m_seatRight ? rot.Yaw - 90.0 : rot.Yaw + 90.0;
       GameInstance.GetTeleportationFacility(this.m_gi).Teleport(p, ex, face);
       if this.m_exitAir {
-        this.Log("out in the air: V dropped beside the hull, " + (this.m_flight.aglValid ? FloatToStringPrec(this.m_flight.agl, 0) + " m over the ground" : "no ground below"));
+        this.LogAlways("out in the air: V dropped beside the hull, " + (this.m_flight.aglValid ? FloatToStringPrec(this.m_flight.agl, 0) + " m over the ground" : "no ground below"));
       };
       this.m_exitAir = false;
     };
     this.MeasureRest(dt);
+    if this.m_doorAirT > 0.0 {
+      this.m_doorAirT -= dt;
+      if this.m_doorAirT <= 0.0 && this.m_hoverOn {
+        this.CloseDoor(veh);   // build 24: held in the air after V got out: the door closes again
+      };
+    };
     this.TickDoor(dt, veh, p);
     let d: Float = this.HDist(veh.GetWorldPosition(), p.GetWorldPosition());
     if this.m_hoverLand {
@@ -1837,16 +2840,40 @@ public class AVFSystem extends ScriptableSystem {
     if this.m_restMeasureT > 0.0 {
       return;
     };
+    let m: ref<AVFModel> = this.m_model;
+    if !IsDefined(m) || m.index < 0 || m.index >= ArraySize(this.m_restBy) {
+      return;
+    };
     if this.m_flight.bound && Equals(this.m_flight.vehID, this.m_avID) && !this.m_flight.engaged {
       this.m_flight.UpdateAGL(dt, true);
       if this.m_flight.aglValid {
-        // only a plausible value: standing on a car or a kerb must not move the touchdown height
-        // (18:44: 1.72 m after a landing on something, and the next landing was handed back 1.1 m up)
-        if this.m_flight.agl > 0.2 && this.m_flight.agl < 1.5 {
-          this.m_restAGL = this.m_flight.agl;
-          this.Log("rest height " + FloatToStringPrec(this.m_restAGL, 2) + " m");
+        // build 20: per model, and one odd reading never moves it (11-24 11:11: 1.00 m once, then 0.66 m again).
+        // A reading close to the known value is blended in; a different one is taken only when the next agrees.
+        let v: Float = this.m_flight.agl;
+        let k: Int32 = m.index;
+        let cur: Float = this.m_restBy[k];
+        if v < 0.2 || v > 4.0 {
+          this.LogAlways("rest height " + FloatToStringPrec(v, 2) + " m ignored (" + m.name + ")");
         } else {
-          this.Log("rest height " + FloatToStringPrec(this.m_flight.agl, 2) + " m ignored, kept " + FloatToStringPrec(this.m_restAGL, 2));
+          if cur <= 0.0 {
+            this.m_restBy[k] = v;
+            this.LogAlways("rest height " + FloatToStringPrec(v, 2) + " m learned (" + m.name + ")");
+          } else {
+            if AbsF(v - cur) <= 0.12 {
+              this.m_restBy[k] = 0.7 * cur + 0.3 * v;
+              this.m_restCand[k] = -1.0;
+              this.LogAlways("rest height " + FloatToStringPrec(v, 2) + " m, now " + FloatToStringPrec(this.m_restBy[k], 2) + " (" + m.name + ")");
+            } else {
+              if this.m_restCand[k] > 0.0 && AbsF(v - this.m_restCand[k]) <= 0.05 {
+                this.m_restBy[k] = v;
+                this.m_restCand[k] = -1.0;
+                this.LogAlways("rest height " + FloatToStringPrec(v, 2) + " m twice in a row, taken (" + m.name + ", was " + FloatToStringPrec(cur, 2) + ")");
+              } else {
+                this.m_restCand[k] = v;
+                this.LogAlways("rest height " + FloatToStringPrec(v, 2) + " m differs, kept " + FloatToStringPrec(cur, 2) + " (" + m.name + ")");
+              };
+            };
+          };
         };
       };
     };
@@ -1894,31 +2921,57 @@ public class AVFSystem extends ScriptableSystem {
       let herr: Float = this.HeadingErr(veh, this.m_spotFwd);
       cmd.yaw = ClampF(1.5 * herr, -m.yawRate, m.yawRate);
       cmd.holdAlt = false;
-      let h: Float = this.m_flight.aglValid ? this.m_flight.agl - this.m_restAGL : 20.0;
-      // build 19: a steady 0.4 m/s at the end (was 0.15), touchdown by gear contact (Touchdown)
-      cmd.vz = -MaxF(0.4, MinF(m.descent * 0.7, 0.45 * h));
+      let rest: Float = this.RestFor(m);
+      let h: Float = this.m_flight.aglValid ? this.m_flight.agl - rest : 20.0;
+      // build 20: a steady 0.3 m/s for the last 0.7 m, handed back at the resting height (Touchdown)
+      cmd.vz = -MaxF(0.3, MinF(m.descent * 0.7, 0.45 * h));
       if AbsF(herr) > 0.14 && h < 8.0 {
         cmd.vz = ClampF(0.8 * (8.0 - h), 0.0, 2.0);   // still turning: not lower than 8 m, the hull would sweep over V
+      };
+      // build 20: moved to another spot (an obstacle): up to 6 m before it moves over there
+      if this.HDist(pos, this.m_spot) > 2.5 && h < 6.0 {
+        cmd.vf = 0.0;
+        cmd.vl = 0.0;
+        cmd.vz = MaxF(cmd.vz, ClampF(0.8 * (6.5 - h), 0.0, 2.0));
       };
       if cmd.vz < 0.0 && this.VUnderHull(veh, m, 1.0) {
         cmd.vz = 0.0;   // never come down on V
       };
+      // build 20: never onto a car, an NPC or a prop: waits 1 m above it; still there after 6 s = another spot
+      if this.ObstacleGuard(dt, veh, m, rest, h, cmd, false) && this.m_obHoldT > 6.0 {
+        this.m_obHoldT = 0.0;
+        let ns: Vector4;
+        let nf: Vector4;
+        if this.FindSpot(m, ns, nf) && this.HDist(ns, this.m_spot) > 3.0 {
+          this.m_spot = ns;
+          this.m_spotFwd = nf;
+          this.m_phaseT = 0.0;
+          this.ObstacleClear();
+          this.m_hud.Message("Your " + m.name + " moves to a clear spot next to you.", 4.0);
+          this.LogAlways("obstacle: new landing spot " + FloatToStringPrec(this.HDist(pos, ns), 0) + " m away");
+        } else {
+          this.LogAlways("obstacle: no other clear spot near V, waiting");
+        };
+      };
+      this.TdTrace(dt, "arrival", veh, h, cmd.vz, false);
       if this.m_phaseT > 60.0 && h > 3.0 {
         this.AbortArrival("the descent timed out " + FloatToStringPrec(h, 0) + " m above the ground");
         return;
       };
-      if this.m_phaseT > 1.0 && this.Touchdown(dt, cmd.vz, h, pos.Z) || this.m_phaseT > 60.0 && !this.VUnderHull(veh, m, 0.5) {
-        this.Log("touchdown: " + FloatToStringPrec(h, 2) + " m over the resting height " + FloatToStringPrec(this.m_restAGL, 2) + " m, heading off by " + FloatToStringPrec(AbsF(herr) * 57.3, 0) + " deg");
+      if this.m_phaseT > 1.0 && this.Touchdown(dt, cmd.vz, h, pos.Z, this.RestKnown(m)) || this.m_phaseT > 60.0 && !this.VUnderHull(veh, m, 0.5) && !this.m_obOn {
+        this.LogAlways("touchdown: " + FloatToStringPrec(h, 2) + " m over the resting height " + FloatToStringPrec(rest, 2) + " m" + (this.RestKnown(m) ? "" : " (guessed)") + " (" + (this.m_phaseT > 60.0 && this.m_tdWhy == 0 ? "60 s timeout" : this.TdWhy()) + "), heading off by " + FloatToStringPrec(AbsF(herr) * 57.3, 0) + " deg");
         this.ResetTouchdown();
         this.m_blockT = 0.0;
         this.m_flight.Disengage();
         veh.TurnEngineOn(false);
         this.m_state = AVFState.Parked;
         this.m_restMeasureT = 1.5;
+        this.m_tdAfterT = 3.0;
+        this.m_tdAfterLogT = 0.0;
         this.m_awayT = 0.0;
         this.m_doorT = 0.0;
         this.m_hud.Message("Your " + m.name + " has landed. Board: " + this.KeyLabel(this.m_settings.keyBoard) + " at the door. Send away: hold " + this.CallKeyName() + ".", 6.0);
-        this.Log("landed for V after " + FloatToStringPrec(this.m_phaseT, 1) + " s descent");
+        this.LogAlways("landed for V after " + FloatToStringPrec(this.m_phaseT, 1) + " s descent");
         return;
       };
     };
@@ -2095,6 +3148,23 @@ public class AVFSystem extends ScriptableSystem {
       this.SetBlocked(false);
       return;
     };
+    // build 24: V started getting out: the door opens now; no exit after all within 8 s = it closes again in flight
+    if !this.m_isNH {
+      if this.m_exitDoorReq {
+        this.m_exitDoorReq = false;
+        if !Equals(this.DoorState(veh), VehicleDoorState.Open) {
+          this.SendDoor(veh, true);
+        };
+        this.m_exitDoorT = 8.0;
+      } else {
+        if this.m_exitDoorT > 0.0 {
+          this.m_exitDoorT -= dt;
+          if this.m_exitDoorT <= 0.0 && this.m_airborne {
+            this.CloseDoor(veh);
+          };
+        };
+      };
+    };
     let m: ref<AVFModel> = this.m_pilotModel;
     let s: ref<AVFSettings> = this.m_settings;
     let inp: ref<AVFInput> = this.m_input;
@@ -2232,7 +3302,7 @@ public class AVFSystem extends ScriptableSystem {
     this.m_airT += dt;
     this.m_flight.UpdateAGL(dt, false);
     let cmd: ref<AVFCmd> = this.m_cmd;
-    let restH: Float = this.m_isNH ? this.m_nhRest : this.m_restAGL;
+    let restH: Float = this.m_isNH ? this.m_nhRest : this.RestFor(m);
     let h: Float = this.m_flight.aglValid ? this.m_flight.agl - restH : 50.0;
     let auto: ref<AVFAutopilot> = this.m_auto;
     if apToggle {
@@ -2269,16 +3339,16 @@ public class AVFSystem extends ScriptableSystem {
       let k: Float = hover ? 0.5 : 1.0;
       cmd.vz = lift > 0.0 ? lift * m.climb * k * vs : lift * m.descent * k * vs;
       if cmd.vz < 0.0 {
-        cmd.vz = MaxF(cmd.vz, -AVFFlight.Flare(h, m.descent * vs, vs));   // flare: 0.15 m/s at the ground
+        cmd.vz = MaxF(cmd.vz, -AVFFlight.Flare(h, m.descent * vs, vs));   // flare: 0.3 m/s at the ground (build 20)
       };
     } else {
       cmd.holdAlt = true;
     };
     // build 19: controls let go just over the ground (under 0.5 m over the resting height), nearly stopped: it settles
-    // onto its gear by itself at 0.4 m/s instead of hanging there
+    // onto its gear by itself (build 20: 0.3 m/s) instead of hanging there
     if !this.m_isNH && !auto.on && cmd.holdAlt && h < 0.5 && AbsF(this.m_flight.vfNow) < 1.0 && AbsF(this.m_vSet) < 0.5 && this.m_airT > 2.0 {
       cmd.holdAlt = false;
-      cmd.vz = -0.4;
+      cmd.vz = -0.3;
     };
     if auto.on {
       let vCruise: Float = MinF(Cast<Float>(s.autopilotSpeed) / 3.6, vmaxEff);
@@ -2293,6 +3363,16 @@ public class AVFSystem extends ScriptableSystem {
         cmd.yaw = 0.0;
         cmd.holdAlt = true;
         cmd.brakeBoost = false;
+      };
+    };
+    // build 20: never onto a car, an NPC or a prop, also when V lands it: it waits 1 m above (V moves off it); the
+    // autopilot's pin landing looks for another spot after 6 s
+    if !this.m_isNH {
+      if this.ObstacleGuard(dt, veh, m, restH, h, cmd, !auto.on) && auto.on && auto.Descending() && this.m_obHoldT > 6.0 {
+        this.m_obHoldT = 0.0;
+        this.ObstacleClear();
+        auto.Respot();
+        this.LogAlways("obstacle: autopilot looks for another spot at the pin");
       };
     };
     this.m_flight.Step(dt, cmd, vmaxEff);
@@ -2326,12 +3406,13 @@ public class AVFSystem extends ScriptableSystem {
       this.BlockedDescent(dt, (lift < -0.5 || apDown) && h < 3.0, veh.GetWorldPosition().Z);
       landed = (!auto.on || apDown) && (h < 0.3 || this.m_flight.IsOnGround() && h < 0.15 || this.m_blockT > 0.7);
     } else {
-      // build 19: the charter by gear contact (Touchdown): sinking asked for, and the hull stopped sinking
-      landed = this.Touchdown(dt, ((!auto.on || apDown) && !cmd.holdAlt) ? cmd.vz : 0.0, h, veh.GetWorldPosition().Z);
+      // build 20: the charter at its resting height, or by gear contact (Touchdown)
+      landed = this.Touchdown(dt, ((!auto.on || apDown) && !cmd.holdAlt) ? cmd.vz : 0.0, h, veh.GetWorldPosition().Z, this.RestKnown(m));
+      this.TdTrace(dt, "pilot", veh, h, cmd.vz, cmd.holdAlt);
     };
-    if this.m_airT > 1.0 && lift <= 0.05 && landed && this.m_flight.vzNow > -1.5 && AbsF(this.m_flight.vfNow) < 1.5 {
+    if this.m_airT > 1.0 && lift <= 0.05 && landed && this.m_flight.vzNow > -1.5 && this.m_flight.vzNow < 0.5 && AbsF(this.m_flight.vfNow) < 1.5 {
       if !this.m_isNH {
-        this.Log("touchdown: " + FloatToStringPrec(h, 2) + " m over the resting height " + FloatToStringPrec(restH, 2) + " m");
+        this.LogAlways("touchdown: " + FloatToStringPrec(h, 2) + " m over the resting height " + FloatToStringPrec(restH, 2) + " m (" + this.TdWhy() + ", sinking " + FloatToStringPrec(-this.m_flight.vzNow, 2) + " m/s)");
       };
       this.ResetTouchdown();
       this.m_blockT = 0.0;
@@ -2507,6 +3588,8 @@ public class AVFSystem extends ScriptableSystem {
     this.ShowHintsFor(1);
     if !this.m_isNH {
       this.m_restMeasureT = 1.5;
+      this.m_tdAfterT = 3.0;
+      this.m_tdAfterLogT = 0.0;
       // engine sound back to idle, engines shut down 3 s later (a parked AV is a car record: no wheels driving)
       this.Param(veh, n"v_av_panzer_thrust", 0.0);
       this.Param(veh, n"v_av_panzer_speed", 0.0);
@@ -2661,4 +3744,12 @@ public class AVFSystem extends ScriptableSystem {
       this.m_rotSent = rot;
     };
   }
+}
+
+// build 22: one follower aboard the charter
+public class AVFCrew {
+  public let npc: wref<ScriptedPuppet>;
+  public let seat: CName;
+  public let inCmd: ref<AIMountCommand>;      // the boarding order, kept so it can be cancelled
+  public let outCmd: ref<AIUnmountCommand>;   // the order to get out, same
 }

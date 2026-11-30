@@ -47,3 +47,14 @@ protected final func IsUnmountDirectionOpposite(stateContext: ref<StateContext>,
   };
   return wrappedMethod(stateContext, unmountDirection);
 }
+
+// Build 24: V starts getting out of the charter (the exit state begins; the vehicle's exit delay runs after this):
+// the door opens first. Only sets a request field, the system's tick opens the door.
+@wrapMethod(ExitingEventsBase)
+protected func OnEnter(stateContext: ref<StateContext>, scriptInterface: ref<StateGameScriptInterface>) -> Void {
+  let sys: ref<AVFSystem> = AVFSystem.Get(GetGameInstance());
+  if IsDefined(sys) {
+    sys.OnExitStart();
+  };
+  wrappedMethod(stateContext, scriptInterface);
+}
