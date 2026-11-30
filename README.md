@@ -7,19 +7,19 @@ Version 1.0.0 build 25 (BETA) | For game version 2.5 | Status: beta, expect roug
 
 > This is an unofficial fan work and is not approved/endorsed by CD PROJEKT RED. No game files are included.
 
+**Demo video (build 25):** [AV Flight demo on YouTube](https://www.youtube.com/watch?v=GnEbIsB49Eg)
+
+<p>
+<a href="https://www.youtube.com/watch?v=GnEbIsB49Eg"><img src="https://img.youtube.com/vi/GnEbIsB49Eg/hqdefault.jpg" width="400" alt="AV Flight demo video on YouTube"></a>
+</p>
 <p>
 <img src="docs/media/charter-arrival.webp" width="270" alt="A chartered aircraft flies in at night and lands on a rooftop pad">
-<img src="docs/media/summon.gif" width="270" alt="A chartered aircraft descends from the sky and lands next to the player">
 <img src="docs/media/boarding.webp" width="270" alt="The door opens as the player walks up, and the player boards">
-</p>
-<p>
-<img src="docs/media/interior.gif" width="270" alt="Inside the aircraft cabin while the autopilot flies over the city at night">
 <img src="docs/media/takeoff.webp" width="270" alt="The aircraft takes off from the pad">
-<img src="docs/media/city-cruise-night.webp" width="270" alt="Flying between neon towers at night">
 </p>
 <p>
-<img src="docs/media/city-cruise.gif" width="270" alt="Cruising over the city">
-<img src="docs/media/landing-on-pad.gif" width="270" alt="Landing on a pad">
+<img src="docs/media/cabin-flight.webp" width="270" alt="Inside the cabin while flying past neon towers at night">
+<img src="docs/media/city-cruise-night.webp" width="270" alt="Flying between neon towers at night">
 <img src="docs/media/street-landing.webp" width="270" alt="The aircraft lands in a foggy street, the player gets out and it holds its position">
 </p>
 <p>
@@ -149,7 +149,7 @@ Defaults since the beta: Excalibur in the Saburo Arasaka livery (Atlus Trauma Te
 | 19 | Landing at your feet, automatic door, smooth touchdown, getting out in the air drops you beside the hull, double tap to fetch. Flown: works. |
 | 20 to 22 | Touchdown at the resting height, obstacle stop, followers in the charter. Flown together with build 19. |
 | 23, 24 | Fetch message with the reason, door opens before you get out, stricter touchdown test. Flown. |
-| 25 | Fetch as a direct hop instead of a high climb; landing trace. Flown on 2026-11-30 (the demo recording the newer GIFs come from). |
+| 25 | Fetch as a direct hop instead of a high climb; landing trace. Flown on 2026-11-30 (the demo recording the clips above come from). |
 
 Checked for this repository on 2026-11-24:
 - `tools/dav_heightmap.py` and `tools/gen.py`, run on the original inputs, reproduce the installed `HeightMap.reds`, `Data.reds` and `avflight.yaml` byte for byte.
