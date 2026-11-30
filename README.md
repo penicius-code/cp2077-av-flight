@@ -13,17 +13,19 @@ Version 1.0.0 build 25 (BETA) | For game version 2.5 | Status: beta, expect roug
 <a href="https://www.youtube.com/watch?v=GnEbIsB49Eg"><img src="https://img.youtube.com/vi/GnEbIsB49Eg/hqdefault.jpg" width="400" alt="AV Flight demo video on YouTube"></a>
 </p>
 <p>
-<img src="docs/media/charter-arrival.webp" width="270" alt="A chartered aircraft flies in at night and lands on a rooftop pad">
-<img src="docs/media/boarding.webp" width="270" alt="The door opens as the player walks up, and the player boards">
-<img src="docs/media/takeoff.webp" width="270" alt="The aircraft takes off from the pad">
+<img src="docs/media/charter-arrival.webp" width="420" alt="A chartered aircraft flies in at night and lands on a rooftop pad">
+<img src="docs/media/boarding.webp" width="420" alt="The door opens as the player walks up, and the player boards">
 </p>
 <p>
-<img src="docs/media/cabin-flight.webp" width="270" alt="Inside the cabin while flying past neon towers at night">
-<img src="docs/media/city-cruise-night.webp" width="270" alt="Flying between neon towers at night">
-<img src="docs/media/street-landing.webp" width="270" alt="The aircraft lands in a foggy street, the player gets out and it holds its position">
+<img src="docs/media/takeoff.webp" width="420" alt="The aircraft takes off from the pad">
+<img src="docs/media/cabin-flight.webp" width="420" alt="Inside the cabin while flying past neon towers at night">
 </p>
 <p>
-<img src="docs/media/send-away.webp" width="270" alt="Sent away, the aircraft lifts off into the fog">
+<img src="docs/media/city-cruise-night.webp" width="420" alt="Flying between neon towers at night">
+<img src="docs/media/street-landing.webp" width="420" alt="The aircraft lands in a foggy street, the player gets out and it holds its position">
+</p>
+<p>
+<img src="docs/media/send-away.webp" width="420" alt="Sent away, the aircraft lifts off into the fog">
 </p>
 <p>
 <img src="docs/media/sim-step.png" width="560" alt="Offline simulation of the speed controller: holding W for 4 s raises the target speed, and the simulated speed settles on it without overshoot while acceleration ramps under the jerk limit">
