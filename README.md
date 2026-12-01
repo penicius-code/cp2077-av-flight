@@ -3,9 +3,11 @@
 Charter and fly aircraft in Cyberpunk 2077: a fly-by-wire flight controller, paid charter and an autopilot to the tracked map pin. Single-player only.
 Version 1.0.0 build 25 (BETA) | For game version 2.5 | Status: beta, expect rough landings (see Known issues); builds 7 to 25 flown in game; installing from this repository has not been tested on a clean setup
 
-**Download:** [1.0.0 build 25 beta](https://github.com/penicius-code/cp2077-av-flight/releases/tag/v1.0.0-build25-beta) (pre-release zip; install steps below)
+**Download:** [1.0.0 build 25 beta](https://github.com/penicius-code/cp2077-av-flight/releases/tag/v1.0.0-build25-beta) (pre-release zip; install steps below), or [Nexus Mods](https://www.nexusmods.com/cyberpunk2077/mods/40150)
 
 > This is an unofficial fan work and is not approved/endorsed by CD PROJEKT RED. No game files are included.
+
+Published on Nexus Mods as "AV Flight (BETA) - Charter and Fly AVs with Autopilot" (version 1.0.0-beta25 there): <https://www.nexusmods.com/cyberpunk2077/mods/40150>
 
 **Demo video (build 25):** [AV Flight demo on YouTube](https://www.youtube.com/watch?v=GnEbIsB49Eg)
 
